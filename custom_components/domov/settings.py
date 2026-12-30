@@ -315,7 +315,6 @@ SETTINGS = section(
         ),
         "programs": table(text, text),
         "activity_colors": activity_colors,
-        "offline_rename": list_of(pair(expression, lambda value: value if value == "" else text(value), "[hledaný text, nový název]")),
         "offline_names": table(entity(), pair(text, text, "[místo, název]")),
         "theme": section({"common": THEME_VALUES, "light": THEME_VALUES, "dark": THEME_VALUES}),
     }

@@ -58,7 +58,7 @@ def test_save_keeps_backup(tmp_path: Path) -> None:
         ("tiles:\n  value_size: true\n", "ne „true“"),
         ("tiles:\n  valu_size: 26\n", "nemá to být „value_size“?"),
         ("limits:\n  cold_below: 25\n  warm_above: 22\n", "musí být méně"),
-        ("access:\n  users: [Martin]\n", "není ID uživatele"),
+        ("access:\n  users: [nekdo]\n", "není ID uživatele"),
         (GOOD + "    humidity: sensor.bedroom_temperature\n", "stejný senzor"),
         (GOOD + "    icon: bed\n", "není ikona"),
         (GOOD + "    page: bedroom\n", "není stránka"),

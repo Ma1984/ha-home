@@ -75,7 +75,7 @@ Nic z toho není potřeba. Kdo takové senzory má, dostane přesnější upozor
 | `sources` | `outdoor_air` | atributy `color`, `icon_num` | slovo o počasí |
 | `sources` | `camera_visits` | atribut `navstevy`: seznam `id`, `od`, `do` z Frigate | obrázek entity |
 
-`activity_colors:` říká, jakou barvu má který text z `activity` (pravidla se slovy `contains`, `starts`, `state`, `not`). `offline_rename:` a `offline_names:` upravují názvy
+`activity_colors:` říká, jakou barvu má který text z `activity` (pravidla se slovy `contains`, `starts`, `state`, `not`). `offline_names:` mění názvy
 v kartě nedostupného zařízení.
 
 ## Karty

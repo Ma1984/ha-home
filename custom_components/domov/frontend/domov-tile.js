@@ -813,10 +813,11 @@ const VIEWS = {
     const device = r.hass.devices?.[entry?.device_id];
     const full = device?.name_by_user || device?.name || r.attr(c.entity, 'friendly_name') || c.entity;
     const parts = full.split(' - ');
-    const area = r.hass.areas?.[entry?.area_id || device?.area_id]?.name || 'Zařízení';
-    const [place, name] = s.offline_names?.[c.entity] || (parts.length > 1 ? [parts[0], parts.slice(1).join(' ')] : [area, full]);
+    const area = r.hass.areas?.[entry?.area_id || device?.area_id]?.name;
+    const [place, name] = s.offline_names?.[c.entity] || (parts.length > 1 ? [parts[0], parts.slice(1).join(' ')] : [area || 'Zařízení', full]);
     const icons = { light: 'lightbulb-off-outline', fan: 'fan-off', switch: 'power-plug-off-outline', media_player: 'speaker-off', camera: 'cctv-off', sensor: 'battery-unknown' };
-    const short = (s.offline_rename || []).reduce((text, [pattern, replacement]) => text.replace(new RegExp(pattern, 'i'), replacement), place);
+    // "Dětský pokoj Modrý" in the area "Modrý" is only "Modrý".
+    const short = area && place.endsWith(area) ? area : place;
     return { layout: 'offline', name: escapeHtml(short), value: escapeHtml(name.replace(/ baterie$/i, '')),
       icon: `mdi:${icons[c.entity.split('.')[0]] || 'lan-disconnect'}`, color: 'orange' };
   },
