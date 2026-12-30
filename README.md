@@ -6,7 +6,7 @@
 Doplněk pro Home Assistant, který drží vzhled a nastavení domácích dashboardů na jednom místě. Obsahuje:
 
 - **8 karet** ve stejném vzhledu (pokoj, zařízení, tlačítko, přehrávač, síť…), každá má v editoru jen svoje pole,
-- **stránku pokoje**, která se složí sama z `domov.yaml`,
+- **sekci „Domov – Pokoj“**, která složí karty pokoje sama a jde převést na běžnou,
 - **soubor `config/domov.yaml`** s pokoji, hranicemi a velikostmi, společný pro všechny dlaždice,
 - **motiv Domov** (světlý i tmavý), který jde upravit ve stejném souboru,
 - **blueprint** „Domov – upozornění na stav“ pro zprávy, které se liší jen parametry.
@@ -25,8 +25,7 @@ Doplněk pro Home Assistant, který drží vzhled a nastavení domácích dashbo
 | od kdy se upozorňuje | `limits:` v `domov.yaml` |
 | barvy a zaoblení celého dashboardu | `theme:` v `domov.yaml` |
 | kdo smí na zamčená tlačítka | `access:` v `domov.yaml` |
-| co je na stránce pokoje | `lights:`, `water:` a `sections:` u pokoje v `domov.yaml` |
-| jednu dlaždici jinde | v dashboardu, tužkou nebo v YAML |
+| jednu dlaždici nebo stránku | v dashboardu, tužkou a „+“ |
 
 `domov.yaml` jde upravit v Nastavení → Zařízení a služby → Domov → Nastavit, nebo jakýmkoli editorem souborů. Změna se projeví do
 čtvrt minuty sama, bez restartu a bez obnovení stránky. Když je v souboru chyba, platí dál poslední správná verze a chyba je vidět
@@ -56,28 +55,16 @@ rooms:
        temperature: sensor.pracovna_teplota
        humidity: sensor.pracovna_vlhkost
        opening: { entity: binary_sensor.pracovna_okno }
-       lights:
-         - { entity: light.pracovna_lampa, name: Lampa, icon: mdi:desk-lamp }
    ```
 
-2. V dashboardu přidejte stránku, v jejím okně zvolte ⋮ → **Upravit v YAML** a vložte:
+2. V dashboardu přidejte stránku s motivem **Domov**.
+3. Na stránce zvolte **Vytvořit sekci → Automatická sekce → Domov – Pokoj** a vyberte pokoj. Umí ukázat senzory s odvlhčovačem, nebo teplotu a vlhkost s grafy.
+4. Kdo chce karty upravovat po jedné, zvolí v menu sekce ⋮ → **Převést na ruční sekci**. Pak má každá dlaždice svoji tužku a sekce svoje „+“.
+5. Světla a další věci přidejte přes „+“, třeba kartou **Domov – Zařízení**.
+6. Na úvodní stránku přidejte kartu **Domov – Pokoj** a vyberte „Co se v pokoji děje“. Potřebuje u pokoje `activity`, senzor s krátkým textem.
 
-   ```yaml
-   title: Pracovna
-   path: pracovna
-   theme: Domov
-   subview: true
-   strategy:
-     type: custom:domov-room
-     room: pracovna
-   ```
-
-   Stránku s grafy teploty a vlhkosti udělá totéž s řádkem `page: climate` u `strategy`.
-
-3. Na úvodní stránku přidejte kartu **Domov – Pokoj** a vyberte „Co se v pokoji děje“. Potřebuje u pokoje `activity`, senzor s krátkým textem.
-
-Automatickou stránku nejde upravit tužkou, HA to nedovolí. Cokoli navíc patří u pokoje do `sections`: je to seznam sekcí s `title` a `cards`
-zapsanými stejně jako v dashboardu. Kdo chce mít stránku celou ve svých rukou, udělá obyčejnou stránku a poskládá ji z karet.
+Dokud je sekce automatická, mění se sama podle `domov.yaml`. Po převodu zůstanou karty, jak jsou, čidla si ale berou z `domov.yaml` dál, takže po výměně
+čidla stačí opravit jedno místo. Automatická sekce umí ukázat i světla, když jsou u pokoje v `lights:` (seznam s `entity`, `name`, `icon`).
 
 ## Karty
 

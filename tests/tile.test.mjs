@@ -174,3 +174,13 @@ test('the page of a room is made from the settings', async () => {
   assert.equal(page.shouldRegenerate({ room: 'bedroom' }), false);
   await assert.rejects(page.generate({ room: 'attic' }, hass), /není v domov.yaml/);
 });
+
+test('the section of a room is offered in the editor', async () => {
+  const section = elements['ll-strategy-section-domov-room'];
+  const hass = { connection: { subscribeMessage: (send) => { send(SETTINGS); return Promise.resolve(); } } };
+  const stub = await section.getStubConfig(hass);
+  assert.equal(stub.room, 'bedroom');
+  const { cards } = await section.generate(stub, hass);
+  assert.deepEqual(cards.map((card) => card.show || card.heading), ['Senzory', 'climate', 'opening']);
+  assert.equal(window.customStrategies[0].strategyType, 'section');
+});

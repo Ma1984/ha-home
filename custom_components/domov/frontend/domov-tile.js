@@ -5,14 +5,14 @@
  * that make sense together. All of them are painted by one class and therefore look the same.
  *
  * Everything shared (rooms, sizes, thresholds, allowed users) comes from /config/domov.yaml through the "domov/settings" websocket subscription.
- * The view strategy custom:domov-room builds the whole page of a room from it.
+ * The section "Domov – Pokoj" puts together the cards of a room from it; Home Assistant can turn it into an ordinary section.
  *
  *   type: custom:domov-room
  *   room: bedroom
  *   show: temperature
  */
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 const BAD = ['unknown', 'unavailable', undefined, null, ''];
 const DAY = 86400000;
 const NBSP = '&nbsp;';
@@ -1533,7 +1533,65 @@ class RoomPage extends HTMLElement {
   }
 }
 
+/**
+ * Automatic section with the cards of a room. It is offered in the editor under "+", its menu can convert it to an ordinary section,
+ * and then every card in it has its own pencil.
+ */
+class RoomSection extends RoomPage {
+  static async generate(config, hass) {
+    const { sections } = await super.generate(config, hass);
+    return { type: 'grid', cards: sections.flatMap((section) => section.cards) };
+  }
+
+  static async getStubConfig(hass) {
+    const { rooms } = await store.ready(hass);
+    return { type: 'custom:domov-room', room: Object.keys(rooms).find((key) => rooms[key].temperature) || Object.keys(rooms)[0] };
+  }
+
+  static getConfigElement() {
+    return document.createElement('domov-section-editor');
+  }
+}
+
+class SectionEditor extends HTMLElement {
+  set hass(hass) {
+    this.currentHass = hass;
+    this.paint();
+  }
+
+  setConfig(config) {
+    this.config = config;
+    this.paint();
+  }
+
+  paint() {
+    if (!this.config || !this.currentHass) {
+      return;
+    }
+    if (!this.form) {
+      this.form = document.createElement('ha-form');
+      this.form.computeLabel = (field) => ({ room: 'Pokoj', page: 'Co ukázat' }[field.name]);
+      this.form.addEventListener('value-changed', (event) => {
+        event.stopPropagation();
+        this.dispatchEvent(new CustomEvent('config-changed', { detail: { config: { ...this.config, ...event.detail.value } }, bubbles: true, composed: true }));
+      });
+      this.append(this.form);
+    }
+    this.form.hass = this.currentHass;
+    this.form.data = { page: 'room', ...this.config };
+    this.form.schema = [CARDS['domov-room'].form()[0], select('page', { room: 'Senzory, světla a odvlhčovač', climate: 'Teplota a vlhkost s grafy' })];
+  }
+}
+
 Object.entries(CARDS).forEach(([type, card]) => register(type, card));
+if (!customElements.get('ll-strategy-section-domov-room')) {
+  customElements.define('domov-section-editor', SectionEditor);
+  customElements.define('ll-strategy-section-domov-room', RoomSection);
+  (window.customStrategies ??= []).push({
+    type: 'domov-room', strategyType: 'section', name: 'Domov – Pokoj', description: 'Senzory, světla a odvlhčovač pokoje z domov.yaml. Jde převést na běžnou sekci.',
+    documentationURL: 'https://github.com/Ma1984/ha-home#nový-pokoj',
+  });
+}
 if (!customElements.get('ll-strategy-view-domov-room')) {
   customElements.define('ll-strategy-view-domov-room', RoomPage);
   window.domov = { version: VERSION, cards: Object.keys(CARDS), pages: Object.keys(PAGES), store };
