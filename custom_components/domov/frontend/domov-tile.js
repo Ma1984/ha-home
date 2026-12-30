@@ -13,7 +13,7 @@
  *   show: temperature
  */
 
-const VERSION = '0.6.0';
+const VERSION = '0.6.1';
 const BAD = ['unknown', 'unavailable', undefined, null, ''];
 const DAY = 86400000;
 const NBSP = '&nbsp;';

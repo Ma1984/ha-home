@@ -98,7 +98,8 @@ class Trend:
         after = next(index for index, (when, _) in enumerate(self._samples) if when > start)
         (when_a, a), (when_b, b) = self._samples[after - 1], self._samples[after]
         begin = a + (b - a) * (start - when_a) / (when_b - when_a)
-        return (last - begin) / ((end - start) / 60)
+        # Always the whole window: two values shortly after a restart would otherwise look like a rapid change.
+        return (last - begin) / (TREND_WINDOW / 60)
 
 
 def trend_text(per_minute: float) -> str:

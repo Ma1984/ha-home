@@ -73,6 +73,13 @@ def test_trend() -> None:
     assert trend_text(0) == "Beze změny"
 
 
+def test_trend_after_restart_is_not_exaggerated() -> None:
+    trend = Trend()
+    trend.add(0, 70)
+    trend.add(30, 70.2)
+    assert trend.per_minute(30) == pytest.approx(0.02)
+
+
 def test_day() -> None:
     assert day_range([18.24, 19], [20, 21], 21.46, 1) == "18,2 – 21,5"
     assert day_range([], [], 20, 1) == ""
