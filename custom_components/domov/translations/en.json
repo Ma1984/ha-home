@@ -28,6 +28,10 @@
     "invalid_settings": {
       "title": "There is an error in {file}",
       "description": "The last valid version stays in use.\n\n{error}\n\nFix the file in Settings → Devices & services → Domov → Configure, or directly in config/{file}."
+    },
+    "suspicious_settings": {
+      "title": "Something in {file} does not fit",
+      "description": "The file is valid and in use, but this looks like a mistake:\n\n{found}\n\nIf it is intended, ignore this repair."
     }
   },
   "services": {

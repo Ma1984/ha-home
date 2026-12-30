@@ -28,6 +28,10 @@
     "invalid_settings": {
       "title": "V souboru {file} je chyba",
       "description": "Platí dál poslední správná verze.\n\n{error}\n\nOprav soubor v Nastavení → Zařízení a služby → Domov → Nastavit, nebo přímo v config/{file}."
+    },
+    "suspicious_settings": {
+      "title": "V souboru {file} něco nesedí",
+      "description": "Soubor je zapsaný správně a používá se, ale tohle vypadá jako omyl:\n\n{found}\n\nJestli je to tak schválně, dejte tuhle opravu ignorovat."
     }
   },
   "services": {

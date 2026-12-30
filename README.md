@@ -1,13 +1,13 @@
 # Domov
 
-> Doplněk je dělaný pro jednu konkrétní domácnost a je celý česky. Obecné dlaždice, soubor s nastavením a motiv budou fungovat i jinde,
-> karty Pokoj, Síť a Snímek z kamery ale počítají s vlastními šablonovými senzory a českými názvy.
+> Karty fungují s obyčejnými entitami a oblastmi HA. Kdo má vlastní šablonové senzory (riziko plísně, denní rozsah teplot, návštěvy z Frigate…),
+> může je připojit navíc, viz [Senzory navíc](#senzory-navíc). Texty jsou jen česky.
 
 Doplněk pro Home Assistant, který drží vzhled a nastavení domácích dashboardů na jednom místě. Obsahuje:
 
 - **8 karet** ve stejném vzhledu (pokoj, zařízení, tlačítko, přehrávač, síť…), každá má v editoru jen svoje pole,
 - **sekci „Domov – Pokoj“**, která složí karty pokoje sama a jde převést na běžnou,
-- **soubor `config/domov.yaml`** s pokoji, hranicemi a velikostmi, společný pro všechny dlaždice,
+- **soubor `config/domov.yaml`** s hranicemi, velikostmi a doplňujícími údaji o pokojích, společný pro všechny dlaždice,
 - **motiv Domov** (světlý i tmavý), který jde upravit ve stejném souboru,
 - **blueprint** „Domov – upozornění na stav“ pro zprávy, které se liší jen parametry.
 
@@ -21,7 +21,7 @@ Doplněk pro Home Assistant, který drží vzhled a nastavení domácích dashbo
 | Chci změnit | Kde |
 |---|---|
 | velikost písma, sílu barev, výšku pruhu | `tiles:` v `domov.yaml` |
-| čidlo, které jsem vyměnil | `rooms:` v `domov.yaml` |
+| čidlo, které jsem vyměnil | `rooms:` v `domov.yaml`, nebo oblast v HA |
 | od kdy se upozorňuje | `limits:` v `domov.yaml` |
 | barvy a zaoblení celého dashboardu | `theme:` v `domov.yaml` |
 | kdo smí na zamčená tlačítka | `access:` v `domov.yaml` |
@@ -29,64 +29,75 @@ Doplněk pro Home Assistant, který drží vzhled a nastavení domácích dashbo
 
 `domov.yaml` jde upravit v Nastavení → Zařízení a služby → Domov → Nastavit, nebo jakýmkoli editorem souborů. Změna se projeví do
 čtvrt minuty sama, bez restartu a bez obnovení stránky. Když je v souboru chyba, platí dál poslední správná verze a chyba je vidět
-v Nastavení → Systém → Opravy. Při ukládání z HA zůstane předchozí verze v `domov.yaml.bak`.
+v Nastavení → Systém → Opravy, i po restartu. Při ukládání z HA zůstane předchozí verze v `domov.yaml.bak`.
+
+## Pokoje
+
+Pokoj je **oblast v HA**. Kartě `Domov – Pokoj` stačí vybrat oblast a vezme si její název, ikonu, senzor teploty a vlhkosti (vybírají se v HA u oblasti),
+okno a světla. Do `domov.yaml` patří jen to, co oblast neumí. Položka `area` doplní zbytek z oblasti:
 
 ```yaml
 rooms:
   loznice:
-    name: Ložnice
-    icon: mdi:bed-king
-    temperature: sensor.loznice_teplota
-    humidity: sensor.loznice_vlhkost
-    opening:
-      entity: binary_sensor.loznice_okno
+    area: loznice
+    page: /dashboard-domov/loznice     # kam vede klepnutí
+    dehumidifier:
+      entity: switch.loznice_odvlhcovac
+      timer: timer.loznice_odvlhcovac
+    limits: { cold_below: 17, humid_above: 60 }
 ```
 
-## Nový pokoj
+Bez `area` platí jen to, co je u pokoje napsané: `name` (povinné), `icon`, `temperature`, `humidity`, `opening`, `dehumidifier`, `lights`, `air_quality`…
 
-1. Do `domov.yaml` přidejte pokoj. Povinný je jen `name`, zbytek podle toho, co v něm je:
+### Nová stránka pokoje
 
-   ```yaml
-   rooms:
-     pracovna:
-       name: Pracovna
-       icon: mdi:desk
-       page: /dashboard-home2/pracovna
-       temperature: sensor.pracovna_teplota
-       humidity: sensor.pracovna_vlhkost
-       opening: { entity: binary_sensor.pracovna_okno }
-   ```
+1. V dashboardu přidejte stránku s motivem **Domov**.
+2. Zvolte **Vytvořit sekci → Automatická sekce → Domov – Pokoj** a vyberte pokoj. Umí ukázat senzory, světla a odvlhčovač, nebo teplotu a vlhkost s grafy.
+3. Kdo chce karty upravovat po jedné, zvolí v menu sekce ⋮ → **Převést na ruční sekci**. Pak má každá dlaždice svoji tužku a sekce svoje „+“.
+4. Další věci přidejte přes „+“, třeba kartou **Domov – Zařízení**.
+5. Na úvodní stránku přidejte kartu **Domov – Pokoj** a vyberte „Co se v pokoji děje“.
 
-2. V dashboardu přidejte stránku s motivem **Domov**.
-3. Na stránce zvolte **Vytvořit sekci → Automatická sekce → Domov – Pokoj** a vyberte pokoj. Umí ukázat senzory s odvlhčovačem, nebo teplotu a vlhkost s grafy.
-4. Kdo chce karty upravovat po jedné, zvolí v menu sekce ⋮ → **Převést na ruční sekci**. Pak má každá dlaždice svoji tužku a sekce svoje „+“.
-5. Světla a další věci přidejte přes „+“, třeba kartou **Domov – Zařízení**.
-6. Na úvodní stránku přidejte kartu **Domov – Pokoj** a vyberte „Co se v pokoji děje“. Potřebuje u pokoje `activity`, senzor s krátkým textem.
+Dokud je sekce automatická, mění se sama podle oblasti a `domov.yaml`. Po převodu zůstanou karty, jak jsou, čidla si ale berou odtamtud dál, takže po výměně
+čidla stačí opravit jedno místo.
 
-Dokud je sekce automatická, mění se sama podle `domov.yaml`. Po převodu zůstanou karty, jak jsou, čidla si ale berou z `domov.yaml` dál, takže po výměně
-čidla stačí opravit jedno místo. Automatická sekce umí ukázat i světla, když jsou u pokoje v `lights:` (seznam s `entity`, `name`, `icon`).
+### Senzory navíc
+
+Nic z toho není potřeba. Kdo takové senzory má, dostane přesnější upozornění:
+
+| Kam | Položka | Co má senzor vracet | Bez něj |
+|---|---|---|---|
+| pokoj | `activity` | krátký text, co se v pokoji děje | složí se z okna, světel a odvlhčovače |
+| pokoj | `temperature_status` | 0 v pořádku, ±1 mírně, ±2 moc chladno nebo teplo | hranice `cold_below` a `warm_above` |
+| pokoj | `mold_risk` | text začínající „Vysoká“, případně se slovem „vyvětrej“ | hranice `humid_above` |
+| pokoj | `humidity_trend` | „Stoupá…“, „Klesá…“ nebo „Beze změny“ | nic |
+| okno | `opening: memory` | začátek názvu pomocníků `input_datetime.…_otevreno` a `…_zavreno` | jen otevřené/zavřené |
+| `sources` | `temperatures_today` | atributy `<pokoj>`, `<pokoj>_vlhkost` s rozsahem dne, `<pokoj>_zmena` °C/h | nic |
+| `sources` | `outdoor_air` | atributy `color`, `icon_num` | slovo o počasí |
+| `sources` | `camera_visits` | atribut `navstevy`: seznam `id`, `od`, `do` z Frigate | obrázek entity |
+
+`activity_colors:` říká, jakou barvu má který text z `activity` (pravidla se slovy `contains`, `starts`, `state`, `not`). `offline_rename:` a `offline_names:` upravují názvy
+v kartě nedostupného zařízení.
 
 ## Karty
 
-Ve výběru karet jsou pod názvem „Domov – …“. Když tam vyberete entitu, HA rovnou nabídne tu, která se k ní hodí. Nastavení, které ke kartě nepatří,
-karta odmítne a napíše, co umí.
+Ve výběru karet jsou pod názvem „Domov – …“. Když tam vyberete entitu, HA rovnou nabídne tu, která se k ní hodí.
 
 | Karta | Co ukazuje | Hlavní nastavení |
 |---|---|---|
-| `domov-room` | něco z pokoje v `domov.yaml` | `room`, `show` |
+| `domov-room` | něco z pokoje (oblasti) | `room`, `show` |
 | `domov-device` | zařízení, pozná se podle entity | `entity`, `place` |
 | `domov-button` | nízké tlačítko | `entity` nebo `tap_action`, `confirm`, `lock` |
 | `domov-media` | přehrávač nebo jen hlasitost | `entity`, `show`, `place`, `volume` |
-| `domov-network` | zařízení v síti, Wi-Fi bod, jeho připojení | `entity`, `show` |
+| `domov-network` | zařízení v síti (`device_tracker` nebo AsusRouter), Wi-Fi bod, jeho připojení | `entity`, `show` |
 | `domov-people` | kdo je doma | `people` |
-| `domov-camera` | snímek návštěvy z kamery | `index` |
+| `domov-camera` | obrázek `image` nebo `camera`, návštěva z Frigate | `entity`, `index` |
 | `domov-tile` | cokoli jiného s vlastním textem a barvou | `entity`, `value`, `label`, `color` |
 
 `domov-room` podle `show`: `activity` co se v pokoji děje · `climate` teplota a vlhkost · `temperature` · `humidity` · `opening` okno nebo dveře ·
 `dehumidifier` odvlhčovač s časovačem · `air_quality`.
 
 `domov-device` podle entity: světlo a zásuvka (klepnutí na ikonu přepíná) · cokoli s `timer` je zásuvka s časovačem · `binary_sensor` okno, dveře nebo
-únik vody · `input_boolean` režim domu · `weather` venku · sušička s `phase`, `end`, `program` · `show: offline` zařízení, které neodpovídá.
+únik vody · `input_boolean` režim domu · `weather` venku · sušička, pračka nebo myčka s `end`, `phase`, `program` · `show: offline` zařízení, které neodpovídá.
 
 Název a ikona se vezmou z entity, když nejsou vyplněné. `name`, `icon`, `label`, `color` a `tap_action` jde přepsat u každé karty.
 
@@ -160,7 +171,18 @@ tap_action:
 
 Kde nestačí ani to, je lepší udělat v HA pomocníka (šablonový senzor) a ukázat ho. JavaScript v `[[[ … ]]]` funguje dál.
 
-### Starší verze
+## Kontrola nesmyslů
+
+| Kde | Co se stane |
+|---|---|
+| překlep, neznámá barva, číslo mimo rozsah, neúplné pravidlo v kartě | místo dlaždice je „Chyba nastavení“, při úpravě stránky i s vysvětlením |
+| entita nebo akce, která neexistuje, nastavení bez účinku | červený řádek na dlaždici, jen při úpravě stránky |
+| chyba v `domov.yaml` | z HA se soubor neuloží a ukáže se, co je špatně; při úpravě jinde platí poslední správná verze a chyba je v Opravách |
+| v `domov.yaml` neexistující entita, oblast nebo uživatel, prohozená teplota a vlhkost, stejné čidlo ve dvou pokojích | upozornění v Opravách, soubor se používá |
+
+Uložit kartu s chybou HA dovolí, náhled v editoru ale chybu ukáže hned.
+
+## Starší verze
 
 `custom:domov-tile` s `kind` z verzí 0.1 a 0.2 funguje dál, jen se neupravuje tužkou.
 

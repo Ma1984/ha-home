@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import nonsense from './nonsense.mjs';
 
 globalThis.HTMLElement = class {
   attachShadow() { this.shadowRoot = { innerHTML: '', querySelector: () => ({ addEventListener() {} }), querySelectorAll: () => [] }; return this.shadowRoot; }
@@ -21,14 +22,14 @@ const SETTINGS = {
   sources: { temperatures_today: 'sensor.today' }, access: { users: ['user1'] },
   rooms: { bedroom: { name: 'Bedroom', temperature: 'sensor.t', humidity: 'sensor.h', temperature_status: 'sensor.status', mold_risk: 'sensor.mold', opening: { entity: 'binary_sensor.window', memory: 'bedroom' } } },
 };
-function tile(config, states, user = { is_admin: true, id: 'admin' }) {
+function tile(config, states, user = { is_admin: true, id: 'admin' }, extra = {}) {
   const all = Object.fromEntries(Object.entries(states).map(([id, s]) => {
     const [state, attributes = {}] = [].concat(s);
     return [id, { entity_id: id, state, attributes, last_changed: new Date().toISOString() }];
   }));
   const el = new elements[config.type?.slice(7) || 'domov-tile']();
   el.setConfig(config);
-  el.hass = { states: all, user, entities: {}, devices: {}, areas: {}, connection: { subscribeMessage: (send) => { send(SETTINGS); return Promise.resolve(); } } };
+  el.hass = { states: all, user, entities: {}, devices: {}, areas: {}, ...extra, connection: { subscribeMessage: (send) => { send(SETTINGS); return Promise.resolve(); } } };
   el.refresh();
   return el;
 }
@@ -146,7 +147,7 @@ test('a card refuses settings of another card and explains it', () => {
   assert.throws(() => tile({ type: 'custom:domov-device', entity: 'light.a', room: 'bedroom' }, {}), /Zařízení: nastavení „room“ sem nepatří/);
   assert.throws(() => tile({ type: 'custom:domov-room', room: 'bedroom', timer: 'timer.a' }, {}), /sem nepatří/);
   assert.equal(tile({ type: 'custom:domov-room', room: 'bedroom', show: 'temperature', grid_options: {}, card_mod: {}, visibility: [] }, {}).view, 'temperature');
-  assert.match(tile({ type: 'custom:domov-room', room: 'bedroom', show: 'dehumidifier' }, {}).model.label, /chybí „dehumidifier“/);
+  assert.match(tile({ type: 'custom:domov-room', room: 'bedroom', show: 'dehumidifier' }, {}).model.label, /doplň „dehumidifier“ v domov.yaml/);
 });
 
 test('every card offers only its own settings, and what it suggests is valid', () => {
@@ -183,4 +184,59 @@ test('the section of a room is offered in the editor', async () => {
   const { cards } = await section.generate(stub, hass);
   assert.deepEqual(cards.map((card) => card.show || card.heading), ['Senzory', 'climate', 'opening']);
   assert.equal(window.customStrategies[0].strategyType, 'section');
+});
+
+const HOUSE = { 'sensor.t': '20', 'sensor.zero': '0', 'light.a': 'on', 'light.b': 'off', 'switch.a': 'on', 'binary_sensor.a': 'on', 'media_player.a': ['on', { volume_level: 0.3 }], 'number.a': ['5', { min: 0, max: 10 }], 'script.a': 'off',
+  'timer.a': 'idle', 'person.a': 'home' };
+const RUNNING = { config: { state: 'RUNNING' }, services: { script: {} } };
+const html = (el) => el.shadowRoot.innerHTML.replace(/<style>[^]*?<\/style>/, '');
+
+test('nonsense is explained in Czech instead of being shown as something else', () => {
+  for (const [what, { preview, ...config }] of nonsense) {
+    let message;
+    try {
+      const el = tile(config, HOUSE, undefined, RUNNING);
+      el.preview = !!preview;
+      const [, hint] = html(el).match(/class="(?:hint|error)">([^<]*)/) || [];
+      message = hint || (/Vyber|Přidej|doplň|neexistuje|není v domov/.test(html(el)) ? el.model.label : el.model.value === '?' ? 'není známo' : '');
+    } catch (err) {
+      message = err.message;
+    }
+    assert.match(message || '', /[ěščřžýáíéůúó]|Vyber|existuje/i, `${what}: ${message}`);
+  }
+});
+
+test('typos are recognised, new settings of Home Assistant are not refused', () => {
+  assert.throws(() => tile({ type: 'custom:domov-tile', entity: 'sensor.t', nmae: 'x' }, HOUSE), /nemá to být „name“/);
+  const el = tile({ type: 'custom:domov-tile', entity: 'sensor.t', something_new: 1 }, HOUSE, undefined, RUNNING);
+  assert.equal(el.model.value, '20');
+  assert.doesNotMatch(html(el), /something_new/);
+  el.preview = true;
+  assert.match(html(el), /„something_new“ nic nedělá/);
+});
+
+test('a room can be an area of Home Assistant', () => {
+  const extra = {
+    areas: { hall: { area_id: 'hall', name: 'Hala', icon: 'mdi:door', temperature_entity_id: 'sensor.hall_t', humidity_entity_id: 'sensor.hall_h' } },
+    entities: { 'light.a': { entity_id: 'light.a', area_id: 'hall' }, 'light.b': { entity_id: 'light.b', device_id: 'd' }, 'binary_sensor.w': { entity_id: 'binary_sensor.w', area_id: 'hall' } }, devices: { d: { area_id: 'hall' } },
+  };
+  const states = { ...HOUSE, 'sensor.hall_t': '17', 'sensor.hall_h': '80', 'binary_sensor.w': ['off', { device_class: 'window' }] };
+  const of = (show, more = {}) => tile({ type: 'custom:domov-room', room: 'hall', show }, { ...states, ...more }, undefined, extra).model;
+  assert.deepEqual([of('activity').name, of('activity').label, of('activity').color], ['Hala', 'Svítí světlo', 'amber']);
+  assert.equal(of('activity', { 'binary_sensor.w': ['on', { device_class: 'window' }] }).label, 'Okno otevřené · Svítí světlo');
+  assert.deepEqual([of('temperature').value, of('temperature').label], ['17,0', 'Mírně chladno']);
+  assert.equal(of('humidity').label, 'Vyvětrej: vlhko');
+  assert.equal(of('opening').value, 'Zavřené');
+  assert.match(of('air_quality').label, /doplň „air_quality“/);
+});
+
+test('cards work with plain entities of any house', () => {
+  const states = { 'device_tracker.phone': ['home', { friendly_name: 'Telefon', ip: '10.0.0.5', mac: 'aa:bb' }], 'image.door': ['2020-05-01T10:00:00+00:00', { entity_picture: '/api/x', friendly_name: 'Zvonek' }],
+    'sensor.pracka_stav': ['run', { friendly_name: 'Pračka stav' }], 'sensor.end': new Date(Date.now() + 36e5).toISOString(), 'weather.home': ['rainy', { temperature: 7 }], 'person.a': 'not_home', 'switch.a': ['on', { friendly_name: 'Bojler' }], 'timer.a': 'idle' };
+  assert.deepEqual(tile({ type: 'custom:domov-network', entity: 'device_tracker.phone' }, states).model.lines, ['Připojeno', '10.0.0.5', 'AA:BB']);
+  assert.equal(tile({ type: 'custom:domov-camera', entity: 'image.door' }, states).model.image, '/api/x');
+  assert.match(tile({ type: 'custom:domov-device', entity: 'sensor.pracka_stav', end: 'sensor.end' }, states).model.value, /1 h 0 min|60 min|59 min/);
+  assert.equal(tile({ type: 'custom:domov-device', entity: 'weather.home' }, states).model.label, 'Déšť');
+  assert.equal(tile({ type: 'custom:domov-people', people: [{ entity: 'person.a', name: 'A' }] }, states).model.people[0].place, 'Pryč');
+  assert.equal(tile({ type: 'custom:domov-device', entity: 'switch.a', timer: 'timer.a' }, states).model.name, 'Bojler');
 });

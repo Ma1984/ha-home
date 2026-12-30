@@ -5,6 +5,7 @@
  * that make sense together. All of them are painted by one class and therefore look the same.
  *
  * Everything shared (rooms, sizes, thresholds, allowed users) comes from /config/domov.yaml through the "domov/settings" websocket subscription.
+ * A room that is not there is taken from the area of the same name in Home Assistant.
  * The section "Domov – Pokoj" puts together the cards of a room from it; Home Assistant can turn it into an ordinary section.
  *
  *   type: custom:domov-room
@@ -12,7 +13,7 @@
  *   show: temperature
  */
 
-const VERSION = '0.4.0';
+const VERSION = '0.5.0';
 const BAD = ['unknown', 'unavailable', undefined, null, ''];
 const DAY = 86400000;
 const NBSP = '&nbsp;';
@@ -25,12 +26,17 @@ const DEFAULTS = {
     value_size: 26, unit_size: 18, name_size: 14, strip_size: 12, icon_size: 24, padding: 14, strip_height: 28,
     neutral_strip: 6, warning_strip: 35, warning_background: 18, warning_colors: ['orange', 'red', 'amber'],
   },
-  limits: { temperature_drop: 1, cold_below: 21.5, dry_below: 40, idle_power: 20, idle_seconds: 75, voc_level: 3, filter_low: 25 },
+  limits: { temperature_drop: 1, cold_below: 19, warm_above: 26, dry_below: 40, humid_above: 65, idle_power: 20, idle_seconds: 75, voc_level: 3 },
   access: { users: [], message: 'Tohle může jen správce.' },
   sources: {},
   rooms: {},
   network: {},
   programs: {},
+  // Colour of the text about what is going on in a room, written as any other rules.
+  activity_colors: [
+    { contains: 'ÚNIK VODY', color: 'red' }, { state: 'Nic neběží', color: 'grey' }, { contains: ['Otevřen', 'otevřen'], color: 'orange' },
+    { contains: ['Svít', 'svít', 'Světl', 'světl', 'Lamp', 'lamp'], color: 'amber' }, 'blue',
+  ],
 };
 
 const merge = (base, extra) => {
@@ -60,6 +66,7 @@ const store = {
   },
 
   connect(hass) {
+    this.hass = hass;
     if (this.connection === hass.connection) {
       return;
     }
@@ -93,7 +100,7 @@ const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '&': '&a
 const upperFirst = (text) => (text ? text[0].toUpperCase() + text.slice(1) : text);
 const number = (value, digits = 0, min = 0) => {
   const n = value === null || value === '' ? NaN : Number(value);
-  return isNaN(n) ? '?' : n.toLocaleString('cs-CZ', { maximumFractionDigits: digits, minimumFractionDigits: min }).replace('-', '−');
+  return !isFinite(n) ? '?' : n.toLocaleString('cs-CZ', { maximumFractionDigits: digits, minimumFractionDigits: min }).replace('-', '−');
 };
 const clock = (date) => date.toLocaleTimeString('cs-CZ', { hour: 'numeric', minute: '2-digit' });
 const midnight = (date) => new Date(date).setHours(0, 0, 0, 0);
@@ -241,7 +248,8 @@ class Evaluator {
         sum.push(rest[i] === '-' ? -n : n);
       }
     }
-    return sum.reduce((a, b) => a + b, 0);
+    const total = sum.reduce((a, b) => a + b, 0);
+    return isFinite(total) ? total : NaN;
   }
 
   /** State, attribute or a calculation. */
@@ -398,6 +406,60 @@ const perform = (service, target, data) => ({ action: 'perform-action', perform_
 const more = (entity) => ({ action: 'more-info', ...(entity ? { entity } : {}) });
 const go = (path) => ({ action: 'navigate', navigation_path: path });
 
+// ------------------------------------------------------------------------------------------------------------------- rooms
+
+/** What Home Assistant knows about an area: its name, icon, chosen sensors, the only window and all lights. */
+const areaRoom = (hass, id) => {
+  const area = hass?.areas?.[id];
+  if (!area) {
+    return undefined;
+  }
+  const ids = Object.values(hass.entities || {}).filter((entry) => !entry.hidden && !entry.entity_category && hass.states[entry.entity_id]
+    && (entry.area_id || hass.devices?.[entry.device_id]?.area_id) === id).map((entry) => entry.entity_id);
+  const only = (domain, ...classes) => {
+    const found = ids.filter((item) => item.startsWith(`${domain}.`) && classes.includes(hass.states[item].attributes.device_class));
+    // More of them would be a guess.
+    return found.length === 1 ? found[0] : undefined;
+  };
+  const opening = only('binary_sensor', 'window', 'opening');
+  const lights = ids.filter((item) => item.startsWith('light.'));
+  return Object.fromEntries(Object.entries({
+    name: area.name, icon: area.icon || 'mdi:home-outline', temperature: area.temperature_entity_id || only('sensor', 'temperature'), humidity: area.humidity_entity_id || only('sensor', 'humidity'),
+    opening: opening && { entity: opening }, lights: lights.length ? lights.map((entity) => ({ entity })) : undefined,
+  }).filter(([, value]) => value));
+};
+
+/** A room from domov.yaml applies as it is written there, "area" fills in what is missing. Other rooms are areas. */
+const findRoom = (hass, key) => {
+  const own = store.data.rooms[key];
+  const found = areaRoom(hass, own ? own.area : key);
+  return own ? { ...found, ...own } : found;
+};
+
+/** Rooms to choose from: the ones in domov.yaml and then areas that are not among them. */
+const roomNames = (hass = store.hass) => {
+  const own = Object.keys(store.data.rooms).map((key) => [key, findRoom(hass, key).name || key]);
+  const taken = new Set([...own.flat(), ...Object.values(store.data.rooms).map((room) => room.area)]);
+  return Object.fromEntries([...own, ...Object.entries(hass?.areas || {}).filter(([id, area]) => !taken.has(id) && !taken.has(area.name)).map(([id, area]) => [id, area.name])]);
+};
+
+/** Too humid? Either the sensor "mold_risk" says so (Vysoká – vyvětrej / odvlhči), or the limit does. */
+const dampness = (r, room, limits) => {
+  if (room.mold_risk) {
+    const risk = r.state(room.mold_risk) || '';
+    return { wet: risk.startsWith('Vysoká'), air: risk.includes('vyvětrej'), dryer: !!room.opening || risk.includes('odvlhčovač') };
+  }
+  return { wet: r.num(room.humidity) > limits.humid_above, air: !room.dehumidifier, dryer: true };
+};
+
+const PLACES = { home: 'Doma', not_home: 'Pryč', unknown: '?', unavailable: '?' };
+const CONDITION_NAMES = {
+  'clear-night': 'Jasno', cloudy: 'Zataženo', exceptional: 'Výstraha', fog: 'Mlha', hail: 'Kroupy', lightning: 'Bouřka', 'lightning-rainy': 'Bouřka s deštěm', partlycloudy: 'Polojasno',
+  pouring: 'Liják', rainy: 'Déšť', snowy: 'Sníh', 'snowy-rainy': 'Déšť se sněhem', sunny: 'Slunečno', windy: 'Větrno', 'windy-variant': 'Větrno',
+};
+/** Name and icon of an appliance with a program, when the card does not say them. */
+const APPLIANCES = [[/susi[cč]k|dryer/i, 'Sušička', 'mdi:tumble-dryer', 'Prádlo čeká'], [/pra[cč]k|wash(er|ing)/i, 'Pračka', 'mdi:washing-machine', 'Prádlo čeká'], [/my[cč]k|dish/i, 'Myčka', 'mdi:dishwasher', 'Hotová']];
+
 // ------------------------------------------------------------------------------------------------------------------- views
 //
 // A view returns the parts of a tile it knows. Anything written in the dashboard has priority over it.
@@ -430,7 +492,7 @@ const VIEWS = {
     const spec = { ...room?.opening, ...c };
     const state = r.state(spec.entity);
     const open = state === 'on';
-    const door = spec.type_of === 'door' || room?.opening?.door;
+    const door = spec.type_of === 'door' || spec.door;
     let label = NBSP;
     if (!['on', 'off'].includes(state)) {
       label = 'Čidlo neodpovídá';
@@ -447,66 +509,67 @@ const VIEWS = {
       }
     }
     return {
-      entity: spec.entity, name: door ? 'Balkonové dveře' : 'Okno',
+      entity: spec.entity, name: room?.opening?.name || (door ? 'Dveře' : 'Okno'),
       icon: door ? (open ? 'mdi:door-open' : 'mdi:door-closed') : open ? 'mdi:window-open-variant' : 'mdi:window-closed-variant',
       value: BAD.includes(state) ? 'Nedostupné' : open ? 'Otevřené' : 'Zavřené',
       label, color: open ? 'orange' : 'green', big_icon: true, icon_tap_action: more(),
     };
   },
 
-  temperature: ({ r, s, room, key }) => {
+  temperature: ({ r, s, room, key, limits }) => {
     const today = r.get(s.sources.temperatures_today)?.attributes || {};
     const change = Number(today[`${room.today || key}_zmena`]);
-    const level = Math.abs(parseInt(r.state(room.temperature_status), 10));
     const t = parseFloat(r.state(room.temperature));
+    // The sensor "temperature_status" (0 fine, ±1 slightly, ±2 too much) can take a schedule into account, limits are the simple way.
+    const status = room.temperature_status ? parseInt(r.state(room.temperature_status), 10) : t < limits.cold_below ? -1 : t > limits.warm_above ? 1 : 0;
+    const level = Math.abs(status);
     const range = today[room.today || key];
-    const dropping = change <= -s.limits.temperature_drop;
+    const dropping = change <= -limits.temperature_drop;
     return {
       entity: room.temperature, name: 'Teplota', icon: 'mdi:thermometer',
       value: isNaN(t) ? '?' : t.toFixed(1).replace('.', ','), unit: isNaN(t) ? '' : '°C',
       color: level > 1 ? 'red' : level === 1 || dropping ? 'orange' : 'grey',
       label: dropping ? `Rychle klesá: −${Math.abs(change).toFixed(1).replace('.', ',')} °C/h`
-        : level > 0 ? `${level > 1 ? 'Moc' : 'Mírně'} ${t < s.limits.cold_below ? 'chladno' : 'teplo'}` : range ? `Dnes ${range} °C` : NBSP,
+        : level > 0 ? `${level > 1 ? 'Moc' : 'Mírně'} ${status < 0 || t < limits.cold_below ? 'chladno' : 'teplo'}` : range ? `Dnes ${range} °C` : NBSP,
     };
   },
 
-  humidity: ({ r, s, room, key }) => {
-    const risk = r.state(room.mold_risk) || '';
+  humidity: ({ r, s, room, key, limits }) => {
+    const { wet, air } = dampness(r, room, limits);
     const open = room.opening ? r.is(room.opening.entity, 'on') : false;
-    const bad = risk.startsWith('Vysoká') && !(open && risk.includes('vyvětrej'));
+    const bad = wet && !(open && air);
     const h = parseFloat(r.state(room.humidity));
     const trend = r.state(room.humidity_trend) || 'Beze';
     const range = r.attr(s.sources.temperatures_today, `${room.today || key}_vlhkost`);
     return {
       entity: room.humidity, name: 'Vlhkost', icon: 'mdi:water-percent',
       value: isNaN(h) ? '?' : `${Math.round(h)} %`, color: bad ? 'orange' : 'grey',
-      label: bad ? `${risk.includes('vyvětrej') ? 'Vyvětrej' : 'Odvlhči'}: vlhko` : open ? 'Větrá se' : h < s.limits.dry_below ? 'Suchý vzduch'
+      label: bad ? `${air ? 'Vyvětrej' : 'Odvlhči'}: vlhko` : open ? 'Větrá se' : h < limits.dry_below ? 'Suchý vzduch'
         : !/^(Beze|un)/.test(trend) ? escapeHtml(trend.replace('-', '−')) : range ? `Dnes ${range} %` : NBSP,
     };
   },
 
   /** Temperature and humidity of a room together with a warning. */
-  climate: ({ r, s, room, key }) => {
+  climate: ({ r, s, room, key, limits }) => {
     const t = parseFloat(r.state(room.temperature));
     const h = parseFloat(r.state(room.humidity));
     const trend = (r.state(room.humidity_trend) || '').toLowerCase();
     const arrow = trend.includes('stoupá') ? '↗' : trend.includes('klesá') ? '↘' : '';
-    const risk = r.state(room.mold_risk) || '';
-    const wet = risk.startsWith('Vysoká');
-    const airing = wet && risk.includes('vyvětrej');
+    const { wet, air, dryer } = dampness(r, room, limits);
+    const airing = wet && air;
     const voc = room.air_quality ? r.get(room.air_quality)?.attributes || {} : {};
     const vocLevel = Number((voc.icon || '').replace(/[^0-9]/g, ''));
-    const stale = room.air_quality && vocLevel >= s.limits.voc_level;
+    const stale = room.air_quality && vocLevel >= limits.voc_level;
     const dust = room.dust && ['moderate', 'poor'].includes(r.state(room.dust));
     let warning = '';
     if (room.opening && r.is(room.opening.entity, 'on')) {
-      warning = room.opening.door ? 'Balkon otevřený' : 'Okno otevřené';
+      warning = room.opening.warning || (room.opening.door ? 'Dveře otevřené' : 'Okno otevřené');
     } else if (airing) {
       warning = `Vyvětrej: vlhko${stale ? ' + VOC' : dust ? ' + prach' : ''}`;
     } else if (stale) {
       warning = 'Vyvětrej: VOC';
     } else if (wet) {
-      warning = room.air_quality ? 'Vlhko' : !room.opening && !risk.includes('odvlhčovač') ? 'Vyvětrej: vlhko' : 'Odvlhči: vlhko';
+      warning = room.air_quality ? 'Vlhko' : dryer ? 'Odvlhči: vlhko' : 'Vyvětrej: vlhko';
     } else if (dust) {
       warning = r.is(room.air_purifier, 'on') ? 'Prach, čistička běží' : 'Zapni čističku: prach';
     }
@@ -521,50 +584,59 @@ const VIEWS = {
   },
 
   /** Air quality; the sensor carries the colour and a number in the icon. */
-  air: ({ r, s, room }) => {
+  air: ({ r, room, limits }) => {
     const { color, icon } = r.get(room.air_quality)?.attributes || {};
     const state = r.state(room.air_quality);
     const voc = r.num(room.voc);
     return { entity: room.air_quality, name: 'Kvalita vzduchu', icon: 'mdi:air-filter', value: BAD.includes(state) ? 'Nedostupné' : escapeHtml(state), color,
-      label: isNaN(voc) ? NBSP : `${Number((icon || '').replace(/[^0-9]/g, '')) >= s.limits.voc_level ? 'Vyvětrej: ' : ''}VOC ${Math.round(voc)} ppb` };
+      label: isNaN(voc) ? NBSP : `${Number((icon || '').replace(/[^0-9]/g, '')) >= limits.voc_level ? 'Vyvětrej: ' : ''}VOC ${Math.round(voc)} ppb` };
   },
 
-  /** Room on the first page: what is going on there, tap opens its page. */
-  room: ({ r, room }) => {
-    const activity = r.state(room.activity);
-    const text = (activity || '').toLowerCase();
-    const color = activity?.includes('ÚNIK VODY') ? 'red' : BAD.includes(activity) || activity === 'Nic neběží' ? 'grey' : text.includes('otevřen') ? 'orange'
-      : /svít|světl|lamp/.test(text) ? 'amber' : 'blue';
-    return { layout: 'row', entity: room.activity, name: room.name, icon: room.icon, label: BAD.includes(activity) ? '?' : escapeHtml(activity), color, any_color: true, never_tint: true,
-      tap_action: room.page ? go(room.page) : more() };
+  /** Room on the first page: what is going on there, tap opens its page. Without the sensor "activity" it is put together from the window, lights and dehumidifier. */
+  room: ({ r, s, room }) => {
+    const base = { layout: 'row', name: room.name, icon: room.icon, any_color: true, never_tint: true };
+    if (room.activity) {
+      const activity = r.state(room.activity);
+      const color = BAD.includes(activity) ? 'grey' : new Evaluator({ entity: room.activity }, r).color(s.activity_colors);
+      return { ...base, entity: room.activity, label: BAD.includes(activity) ? '?' : escapeHtml(activity), color, tap_action: room.page ? go(room.page) : more() };
+    }
+    const lights = (room.lights || []).filter((light) => r.is(light.entity, 'on'));
+    const going = [
+      ...(room.opening && r.is(room.opening.entity, 'on') ? [[room.opening.warning || (room.opening.door ? 'Dveře otevřené' : 'Okno otevřené'), 'orange']] : []),
+      ...(lights.length ? [[lights.length === 1 ? 'Svítí světlo' : `Svítí ${plural(lights.length, 'světlo', 'světla', 'světel')}`, 'amber']] : []),
+      ...(room.dehumidifier && r.is(room.dehumidifier.entity, 'on') ? [[`${room.dehumidifier.name || 'Odvlhčovač'} zapnutý`, 'blue']] : []),
+    ];
+    const watched = room.opening || room.lights || room.dehumidifier;
+    return { ...base, label: going.map(([text]) => escapeHtml(text)).join(' · ') || (watched ? 'Nic neběží' : ''), color: going[0]?.[1] || 'grey', tap_action: room.page ? go(room.page) : { action: 'none' } };
   },
 
   weather: ({ r, s, c }) => {
     const weather = r.get(c.entity);
-    const air = r.get(c.air_quality || s.sources.outdoor_air)?.attributes || {};
+    const source = c.air_quality || s.sources.outdoor_air;
+    const air = r.get(source)?.attributes || {};
     const warn = !!air.color && !['green', 'light-green'].includes(air.color);
     const icons = { partlycloudy: 'weather-partly-cloudy', 'clear-night': 'weather-night', exceptional: 'alert-circle-outline' };
     const { temperature: t, humidity: h } = weather?.attributes || {};
     const level = Number((air.icon_num || '').replace(/[^0-9]/g, ''));
     return {
       name: 'Venku', icon: `mdi:${icons[weather?.state] || `weather-${weather?.state}`}`, value: t == null ? '?' : Math.round(t), unit: '°C',
-      side: h == null ? '' : `${Math.round(h)} %`, label: !air.color ? 'Bez údajů' : warn ? 'Znečištěný vzduch' : 'Čistý vzduch',
+      side: h == null ? '' : `${Math.round(h)} %`, label: !source ? CONDITION_NAMES[weather?.state] || NBSP : !air.color ? 'Bez údajů' : warn ? 'Znečištěný vzduch' : 'Čistý vzduch',
       color: warn ? 'orange' : 'grey', badge: level ? { number: level, color: air.color } : null,
       icon_color: { sunny: 'amber', partlycloudy: 'amber', 'clear-night': 'indigo', cloudy: 'blue-grey', fog: 'blue-grey' }[weather?.state] || 'blue', plain_icon: true,
     };
   },
 
   /** Socket with a timer (dehumidifier, laundry drying). */
-  timer_switch: ({ r, s, c, room }) => {
+  timer_switch: ({ r, c, room, limits }) => {
     const d = { ...room?.dehumidifier, ...c };
     const id = d.entity;
     const device = r.get(id);
     const on = device?.state === 'on';
     const timer = r.get(d.timer);
     const power = r.get(d.power);
-    const old = (state) => Date.now() - new Date(state.last_changed) > s.limits.idle_seconds * 1000;
+    const old = (state) => Date.now() - new Date(state.last_changed) > limits.idle_seconds * 1000;
     const end = on && timer?.state === 'active' && timer.attributes.finishes_at ? new Date(timer.attributes.finishes_at) : null;
-    const idle = on && power && Number(power.state) < s.limits.idle_power && old(device) && old(power);
+    const idle = on && power && Number(power.state) < limits.idle_power && old(device) && old(power);
     let value = 'Offline';
     if (device?.state === 'off') {
       value = 'Vypnutý';
@@ -588,7 +660,7 @@ const VIEWS = {
     }
     const [hours, minutes, seconds] = String(timer?.attributes.duration || '0:0:0').split(':').map(Number);
     return {
-      entity: id, name: d.name || 'Odvlhčovač', icon: null, value, label, color: idle ? 'orange' : on ? 'blue' : 'grey', tint: on && !idle, accent: ['orange', 'red', 'blue'],
+      entity: id, name: room?.dehumidifier ? room.dehumidifier.name || 'Odvlhčovač' : undefined, icon: null, value, label, color: idle ? 'orange' : on ? 'blue' : 'grey', tint: on && !idle, accent: ['orange', 'red', 'blue'],
       bar: end && !idle ? (100 * (end - Date.now())) / ((hours * 3600 + minutes * 60 + seconds) * 1000) : null, refresh: on ? 1 : 0,
       tap_action: { action: 'none' },
       controls: [
@@ -598,19 +670,22 @@ const VIEWS = {
     };
   },
 
-  dryer: ({ r, s, c }) => {
+  /** Tumble dryer, washing machine or dishwasher. */
+  appliance: ({ r, s, c }) => {
     const device = r.get(c.entity);
     const state = device?.state;
     const phase = r.state(c.phase);
     const planned = new Date(r.state(c.end));
     const end = planned > Date.now() ? planned : new Date(NaN);
     const start = new Date(device?.last_changed);
-    const running = state === 'running' && phase !== 'anticrease';
-    const done = state === 'end_of_cycle' || (state === 'running' && phase === 'anticrease');
+    const [, name, picture, waiting] = APPLIANCES.find(([pattern]) => pattern.test(`${c.entity} ${device?.attributes.friendly_name || ''}`))
+      || [null, escapeHtml(device?.attributes.friendly_name || c.entity), 'mdi:washing-machine', 'Hotovo'];
+    const running = ['running', 'run', 'on'].includes(state) && phase !== 'anticrease';
+    const done = ['end_of_cycle', 'finished'].includes(state) || (state === 'running' && phase === 'anticrease');
     const last = parseDate(r.state(c.last) || '');
     const day = isNaN(last) ? '' : { 0: '', 1: 'včera ' }[daysAgo(last)] ?? `${last.getDate()}.${last.getMonth() + 1}. `;
     const program = s.programs[r.state(c.program)];
-    let value = { paused: 'Pozastaveno', delayed_start: 'Odložený start', ready_to_start: 'Připravena', idle: 'Nečinná', off: 'Vypnutá', alarm: 'Porucha' }[state] || 'Nedostupné';
+    let value = { paused: 'Pozastaveno', delayed_start: 'Odložený start', delayedstart: 'Odložený start', ready_to_start: 'Připravena', ready: 'Připravena', idle: 'Nečinná', off: 'Vypnutá', inactive: 'Nečinná', alarm: 'Porucha' }[state] || 'Nedostupné';
     if (done) {
       value = 'Hotovo';
     } else if (running) {
@@ -618,8 +693,8 @@ const VIEWS = {
       value = isNaN(minutes) ? 'Běží' : `${minutes >= 60 ? `${Math.floor(minutes / 60)} h ` : ''}${minutes % 60} min`;
     }
     return {
-      name: running ? `${{ dry: 'Suší se', cool: 'Chladí se' }[phase] || 'Běží'}${program ? ` · ${program}` : ''}` : 'Sušička', icon: 'mdi:tumble-dryer', value,
-      label: running ? `Od ${clock(start)}` : isNaN(last) ? NBSP : done ? `Prádlo čeká od ${day}${clock(last)}` : `Naposledy ${day || 'dnes '}${clock(last)}`,
+      name: running ? `${{ dry: 'Suší se', cool: 'Chladí se' }[phase] || 'Běží'}${program ? ` · ${program}` : ''}` : c.name ?? name, icon: picture, own_name: true, value,
+      label: running ? `Od ${clock(start)}` : isNaN(last) ? NBSP : done ? `${waiting} od ${day}${clock(last)}` : `Naposledy ${day || 'dnes '}${clock(last)}`,
       label_right: running && !isNaN(end) ? `Konec ${clock(end)}` : '',
       color: running ? 'blue' : done || state === 'paused' ? 'orange' : state === 'alarm' ? 'red' : 'grey', tint: running, accent: ['orange', 'red', 'blue'],
       bar: running && end > start ? (100 * (Date.now() - start)) / (end - start) : null, refresh: 30,
@@ -653,20 +728,27 @@ const VIEWS = {
   /** Low tile with an icon and a name that does something. "lock: true" lets only the admin and access.users press it. */
   button: ({ r, c }) => {
     const [domain] = (c.entity || '').split('.');
-    const action = { switch: { action: 'toggle' }, button: perform('button.press', c.entity), scene: perform('scene.turn_on', c.entity), script: perform('script.turn_on', c.entity) }[domain];
-    const on = domain === 'switch' && r.is(c.entity, 'on');
+    const action = { switch: { action: 'toggle' }, input_boolean: { action: 'toggle' }, button: perform('button.press', c.entity), input_button: perform('input_button.press', c.entity), scene: perform('scene.turn_on', c.entity), script: perform('script.turn_on', c.entity) }[domain];
+    const on = ['switch', 'input_boolean'].includes(domain) && r.is(c.entity, 'on');
     return { layout: 'row', tap_action: action, ...(c.lock ? { circle: on ? 'orange' : 'grey', restricted: true, lock: true } : {}) };
   },
 
   person: ({ r, s, c }) => ({
     layout: 'people',
     people: (c.people || []).map((p) => ({ entity: p.entity, name: p.name, picture: r.attr(p.entity, 'entity_picture'), home: r.is(p.entity, 'home'),
-      place: (r.state(p.place) || '?').replace(new RegExp(c.shorten || '^$'), '$1') || '?' })),
+      place: (PLACES[r.state(p.place || p.entity)] || r.state(p.place || p.entity) || '?').replace(new RegExp(c.shorten || '^$'), '$1') || '?' })),
   }),
 
-  /** Visit seen by the camera; "index" 0 is the latest one. */
+  /** Picture of an image or camera entity. With the sensor "camera_visits" it is a visit from Frigate; "index" 0 is the latest one. */
   visit: ({ r, s, c }) => {
-    const visit = (r.attr(c.source || s.sources.camera_visits, 'navstevy') || [])[c.index || 0];
+    const source = c.source || s.sources.camera_visits;
+    if (!source) {
+      const state = r.get(c.entity);
+      const taken = parseDate(state?.state);
+      return { layout: 'photo', image: state?.attributes.entity_picture,
+        label: c.entity.startsWith('image.') && !isNaN(taken) ? `${upperFirst(dayName(taken))} ${clock(taken)}` : escapeHtml(state?.attributes.friendly_name || c.entity) };
+    }
+    const visit = (r.attr(source, 'navstevy') || [])[c.index || 0];
     if (!visit) {
       return { layout: 'photo', label: 'Zatím nikdo' };
     }
@@ -681,14 +763,15 @@ const VIEWS = {
     levels: c.levels.map((color) => ({ ...color, value: r.num(color.entity) })),
   }),
 
-  /** One device from the router ("…_uzel" sensor of AsusRouter). */
+  /** One device in the network: a device tracker of any router, or the "…_uzel" sensor of AsusRouter that knows also the signal. */
   network_device: ({ r, s, c }) => {
     const network = s.network;
     const node = r.get(c.entity);
+    const plain = c.entity.startsWith('device_tracker.');
     const base = c.entity.replace(/_uzel$/, '');
     const connection = r.state(`${base}_pripojeni`) || '';
     const signal = parseFloat(r.state(`${base}_signal`));
-    const tracker = trackerOf(r.hass, c.entity);
+    const tracker = plain ? c.entity : trackerOf(r.hass, c.entity);
     const info = tracker ? r.get(tracker)?.attributes || {} : {};
     const unnamed = !!info.ip && (r.state(network.unnamed) || '').includes(`(${info.ip})`);
     let name = (node?.attributes.friendly_name || c.entity).replace(/ Uzel$/, '');
@@ -697,7 +780,7 @@ const VIEWS = {
     }
     const original = (node?.attributes.friendly_name || '').toLowerCase();
     const icon = (network.icons || []).find(([pattern]) => new RegExp(pattern).test(original));
-    const wifi = connection === 'wired' ? 'Kabel' : { wireless_2g: '2,4 GHz', wireless_5g: '5 GHz', wireless_6g: '6 GHz' }[connection.slice(0, 11)] || '?';
+    const wifi = plain ? (node?.state === 'home' ? 'Připojeno' : node?.state === 'not_home' ? 'Nepřipojeno' : '?') : connection === 'wired' ? 'Kabel' : { wireless_2g: '2,4 GHz', wireless_5g: '5 GHz', wireless_6g: '6 GHz' }[connection.slice(0, 11)] || '?';
     const renamed = name !== (node?.attributes.friendly_name || c.entity).replace(/ Uzel$/, '');
     const [first, ...rest] = (renamed ? upperFirst(name) : name).split(' - ');
     return {
@@ -733,7 +816,8 @@ const VIEWS = {
     const area = r.hass.areas?.[entry?.area_id || device?.area_id]?.name || 'Zařízení';
     const [place, name] = s.offline_names?.[c.entity] || (parts.length > 1 ? [parts[0], parts.slice(1).join(' ')] : [area, full]);
     const icons = { light: 'lightbulb-off-outline', fan: 'fan-off', switch: 'power-plug-off-outline', media_player: 'speaker-off', camera: 'cctv-off', sensor: 'battery-unknown' };
-    return { layout: 'offline', name: escapeHtml(place.replace('Dětský pokoj ', '')), value: escapeHtml(name.replace(/ baterie$/i, '')),
+    const short = (s.offline_rename || []).reduce((text, [pattern, replacement]) => text.replace(new RegExp(pattern, 'i'), replacement), place);
+    return { layout: 'offline', name: escapeHtml(short), value: escapeHtml(name.replace(/ baterie$/i, '')),
       icon: `mdi:${icons[c.entity.split('.')[0]] || 'lan-disconnect'}`, color: 'orange' };
   },
 
@@ -789,7 +873,7 @@ const VIEWS = {
 
 /** What a room can show: name of the view and the item of the room in domov.yaml that it needs. */
 const ROOM_SHOWS = {
-  activity: { view: 'room', needs: 'activity', label: 'Co se v pokoji děje' }, climate: { view: 'climate', needs: 'temperature', label: 'Teplota a vlhkost' },
+  activity: { view: 'room', needs: 'name', label: 'Co se v pokoji děje' }, climate: { view: 'climate', needs: 'temperature', label: 'Teplota a vlhkost' },
   temperature: { view: 'temperature', needs: 'temperature', label: 'Teplota' }, humidity: { view: 'humidity', needs: 'humidity', label: 'Vlhkost' },
   opening: { view: 'opening', needs: 'opening', label: 'Okno nebo dveře' }, dehumidifier: { view: 'timer_switch', needs: 'dehumidifier', label: 'Odvlhčovač s časovačem' },
   air_quality: { view: 'air', needs: 'air_quality', label: 'Kvalita vzduchu' },
@@ -814,7 +898,7 @@ const KINDS = {
     if (c.show !== undefined) {
       return oneOf(c.show, { offline: 'offline' });
     }
-    return c.timer ? 'timer_switch' : c.phase ? 'dryer' : { light: 'light', switch: 'light', input_boolean: 'mode', weather: 'weather', binary_sensor: 'contact' }[domain] || 'tile';
+    return c.timer ? 'timer_switch' : c.phase || c.end || c.program ? 'appliance' : { light: 'light', switch: 'light', input_boolean: 'mode', weather: 'weather', binary_sensor: 'contact' }[domain] || 'tile';
   },
   button: () => 'button',
   media: (c) => oneOf(c.show ?? (c.entity?.startsWith('media_player.') ? 'player' : 'volume'), { player: 'media', volume: 'volume' }),
@@ -867,7 +951,7 @@ const trackerOf = (hass, entityId) => {
 /** Icons for entities without their own. */
 const ICONS = { light: 'mdi:lightbulb', switch: 'mdi:power-socket-eu', input_boolean: 'mdi:toggle-switch-outline', script: 'mdi:play', button: 'mdi:gesture-tap', scene: 'mdi:palette', fan: 'mdi:fan', climate: 'mdi:thermostat' };
 
-const SIZES = { room: [6, 1], mode: [12, 2], timer_switch: [12, 2], dryer: [12, 2], media: [12, 3], volume: [12, 2], levels: [12, 3], button: [12, 1], air: [12, 2], link: [12, 2], visit: [6, 'auto'], network_device: [6, 'auto'], offline: [6, 'auto'] };
+const SIZES = { room: [6, 1], mode: [12, 2], timer_switch: [12, 2], appliance: [12, 2], media: [12, 3], volume: [12, 2], levels: [12, 3], button: [12, 1], air: [12, 2], link: [12, 2], visit: [6, 'auto'], network_device: [6, 'auto'], offline: [6, 'auto'] };
 
 const css = `
   :host { display: block; height: 100%; }
@@ -946,6 +1030,7 @@ const css = `
   .levels .tank { width: 100%; height: 64px; border-radius: 8px; background: var(--divider-color); display: flex; align-items: flex-end; overflow: hidden; }
   .levels .tank div { width: 100%; }
   .error { padding: 0 var(--pad) 10px; font-size: 13px; color: var(--error-color); }
+  .hint { position: absolute; inset: auto 0 0 0; z-index: 2; padding: 3px 8px; font-size: 11px; line-height: 14px; color: #fff; background: var(--error-color); }
 `;
 
 const icon = (name, color, extra = '') => (name ? `<ha-icon icon="${escapeHtml(name)}" style="${color ? `color: ${color}` : ''}" ${extra}></ha-icon>` : '');
@@ -963,9 +1048,8 @@ class DomovTile extends HTMLElement {
       throw new Error(`Neznámý druh dlaždice "${config.kind}". Možnosti: ${Object.keys(KINDS).join(', ')}`);
     }
     const { card } = this.constructor;
-    if (!config.kind) {
-      checkFields(card, config);
-    }
+    // Tiles written for versions 0.1 and 0.2 stay as they are.
+    this.checked = config.kind ? null : new Check(card, config);
     this.config = card.kind === 'tile' ? modernize(config) : { ...config, kind: card.kind };
     this.view = KINDS[this.config.kind || 'tile'](this.config);
     this.html = null;
@@ -975,7 +1059,7 @@ class DomovTile extends HTMLElement {
   set hass(hass) {
     const previous = this.reader.hass;
     store.connect(hass);
-    if (!previous || this.reader.changed(hass) || previous.user !== hass.user || previous.entities !== hass.entities) {
+    if (!previous || this.reader.changed(hass) || previous.user !== hass.user || previous.entities !== hass.entities || previous.areas !== hass.areas) {
       this.reader.hass = hass;
       this.refresh(true);
     } else {
@@ -987,6 +1071,14 @@ class DomovTile extends HTMLElement {
   }
 
   get hass() { return this.reader.hass; }
+
+  /** Set by Home Assistant while the dashboard is being edited. */
+  set preview(value) {
+    this.editing = value;
+    this.refresh();
+  }
+
+  get preview() { return this.editing; }
 
   connectedCallback() {
     store.tiles.add(this);
@@ -1021,18 +1113,23 @@ class DomovTile extends HTMLElement {
     const c = this.config;
     const s = store.data;
     const r = this.reader;
-    const room = c.room ? s.rooms[c.room] : undefined;
+    const room = c.room ? findRoom(r.hass, c.room) : undefined;
+    const notice = (name, label, color = 'red') => ({ buttons: [], controls: [], accent: s.tiles.warning_colors, tap_action: { action: 'none' }, evaluator: new Evaluator(c, r, this), name: escapeHtml(name), color,
+      ...(this.size().rows === 1 ? { layout: 'row', label } : label ? { value: '?', label } : {}) });
     if (c.room && !room) {
       // Until the settings arrive for the first time the tile stays empty instead of showing an error.
-      return { buttons: [], controls: [], accent: s.tiles.warning_colors, tap_action: { action: 'none' }, evaluator: new Evaluator(c, r, this), name: store.loaded ? c.name || c.room : '',
-        ...(store.loaded ? { value: '?', label: `Pokoj „${escapeHtml(c.room)}“ není v domov.yaml`, color: 'red' } : { color: 'grey' }) };
+      return store.loaded ? notice(this.title || c.room, `Pokoj „${escapeHtml(c.room)}“ není v domov.yaml ani v oblastech HA`) : notice('', '', 'grey');
     }
-    const lacks = c.kind === 'room' && !room?.[ROOM_SHOWS[roomShow(c)].needs] && ROOM_SHOWS[roomShow(c)].needs;
+    const lacks = c.kind === 'room' && room && !room[ROOM_SHOWS[roomShow(c)].needs] && ROOM_SHOWS[roomShow(c)];
     if (lacks) {
-      return { buttons: [], controls: [], accent: s.tiles.warning_colors, tap_action: { action: 'none' }, evaluator: new Evaluator(c, r, this), name: c.name || room?.name || '', value: '?', color: 'red',
-        label: room ? `V domov.yaml chybí „${lacks}“` : 'Vyber pokoj' };
+      return notice(this.title || room.name, `${lacks.label}: pokoj to nemá, doplň „${lacks.needs}“ v domov.yaml`);
     }
-    const base = VIEWS[this.view]({ c: c.place === undefined ? c : { ...c, place: new Evaluator(c, r, this).text(c.place) }, s, r, room, key: c.room });
+    const needed = this.checked?.needed();
+    if (needed) {
+      return notice(this.title || this.constructor.card.name, needed);
+    }
+    const limits = { ...s.limits, ...room?.limits };
+    const base = VIEWS[this.view]({ c: c.place === undefined ? c : { ...c, place: new Evaluator(c, r, this).text(c.place) }, s, r, room, limits, key: c.room });
     const entity = c.entity || base.entity;
     const e = new Evaluator({ ...c, entity }, r, this);
     if (entity) {
@@ -1043,7 +1140,7 @@ class DomovTile extends HTMLElement {
       model.corner = c.corner.map((line) => `<div style="${line.color ? `color: var(--${e.color(line.color, {}, 'secondary-text')}-color)` : ''}">${e.text(line.text)}</div>`).join('');
     }
     for (const key of ['name', 'unit', 'side', ...(Array.isArray(c.corner) ? [] : ['corner'])]) {
-      if (c[key] !== undefined) {
+      if (c[key] !== undefined && !(key === 'name' && base.own_name)) {
         model[key] = e.text(c[key]);
       }
     }
@@ -1102,9 +1199,27 @@ class DomovTile extends HTMLElement {
     if (c.confirm) {
       model.tap_action = { ...model.tap_action, confirmation: { text: c.confirm } };
     }
-    model.icon_tap_action = c.icon_tap_action || model.icon_tap_action;
+    model.icon_tap_action = e.tap(c.icon_tap_action) || model.icon_tap_action;
     model.evaluator = e;
+    if (entity && !r.get(entity) && r.hass.config?.state === 'RUNNING') {
+      Object.assign(model, { value: '?', unit: '', side: '', label: `Entita ${escapeHtml(entity)} neexistuje`, warning_text: undefined, strip: undefined, tap_action: { action: 'none' } });
+    }
     return model;
+  }
+
+  /** Name written in the configuration, if it is a plain one. */
+  get title() { return typeof this.config.name === 'string' ? this.config.name : ''; }
+
+  /** What does not fit, shown only while editing the dashboard. */
+  hint() {
+    const hass = this.reader.hass;
+    if (!this.editing || !this.checked || !hass.states) {
+      return '';
+    }
+    const lost = [...this.checked.entities].filter((id) => !hass.states[id]);
+    const actions = [...this.checked.actions].filter((id) => hass.services && !hass.services[id.split('.')[0]]?.[id.split('.')[1]]);
+    const all = [...this.checked.notes, ...(lost.length ? [`Neexistuje: ${lost.join(', ')}`] : []), ...(actions.length ? [`Neznámá akce: ${actions.join(', ')}`] : [])];
+    return all.length ? `<div class="hint">${escapeHtml(all.join(' · '))}</div>` : '';
   }
 
   refresh() {
@@ -1116,7 +1231,7 @@ class DomovTile extends HTMLElement {
     this.reader.all = false;
     try {
       this.model = this.build();
-      html = this.render(this.model);
+      html = this.render(this.model).replace(/<\/ha-card>$/, `${this.hint()}</ha-card>`);
     } catch (err) {
       console.error('domov-tile', this.config, err);
       this.model = { buttons: [], controls: [], tap_action: { action: 'none' } };
@@ -1324,7 +1439,8 @@ const TAP = { name: 'tap_action', selector: { ui_action: {} } };
 const only = (field, ...value) => ({ visible: { field, operator: 'in', value } });
 const domainOf = (id) => id.split('.')[0];
 const roomOf = (id) => {
-  for (const [key, room] of Object.entries(store.data.rooms)) {
+  for (const key of Object.keys(roomNames())) {
+    const room = findRoom(store.hass, key);
     const show = { temperature: room.temperature, humidity: room.humidity, opening: room.opening?.entity, dehumidifier: room.dehumidifier?.entity, air_quality: room.air_quality, activity: room.activity };
     const found = Object.keys(show).find((item) => show[item] === id);
     if (found) {
@@ -1336,10 +1452,14 @@ const roomOf = (id) => {
 
 const CARDS = {
   'domov-room': {
-    kind: 'room', name: 'Pokoj', description: 'Teplota, vlhkost, okno nebo odvlhčovač pokoje z domov.yaml', fields: ['room', 'show'],
-    form: () => [select('room', Object.fromEntries(Object.entries(store.data.rooms).map(([key, room]) => [key, room.name]))),
+    kind: 'room', name: 'Pokoj', description: 'Co se v pokoji děje, teplota, vlhkost, okno nebo odvlhčovač. Pokoj je z domov.yaml, nebo oblast v HA.', fields: ['room', 'show'],
+    form: () => [select('room', roomNames()),
       select('show', Object.fromEntries(Object.entries(ROOM_SHOWS).map(([key, show]) => [key, show.label]))), NAMING, TAP],
-    stub: () => ({ room: Object.keys(store.data.rooms)[0], show: 'climate' }),
+    stub: (hass) => {
+      const rooms = Object.keys(roomNames(hass));
+      const measured = rooms.find((key) => findRoom(hass, key).temperature);
+      return { room: measured || rooms[0], show: measured ? 'climate' : 'activity' };
+    },
     suggest: (hass, id) => {
       const found = roomOf(id);
       return found && [found, ...(['temperature', 'humidity'].includes(found.show) ? [{ ...found, show: 'climate' }] : [])].map((config) => ({ label: ROOM_SHOWS[config.show].label, config }));
@@ -1350,7 +1470,7 @@ const CARDS = {
     fields: ['entity', 'show', 'place', 'slider', 'timer', 'power', 'connected', 'automation', 'minutes', 'empty_water', 'memory', 'door', 'type_of', 'phase', 'end', 'program', 'last', 'air_quality', 'value', 'unit', 'bar', 'tint', 'accent'],
     form: () => [entity('entity', ['light', 'switch', 'binary_sensor', 'input_boolean', 'weather', 'sensor']), NAMING, text('place'), TAP,
       more_settings('Zásuvka s časovačem', entity('timer', 'timer'), entity('power', 'sensor'), entity('automation', 'automation')),
-      more_settings('Sušička', entity('phase'), entity('end'), entity('program'), entity('last'))],
+      more_settings('Sušička, pračka nebo myčka', entity('phase'), entity('end'), entity('program'), entity('last'))],
     stub: (hass, all) => ({ entity: all.find((id) => id.startsWith('light.')) || all.find((id) => id.startsWith('switch.')) }),
     suggest: (hass, id) => {
       const known = ['light', 'switch', 'weather', 'input_boolean'].includes(domainOf(id)) || (domainOf(id) === 'binary_sensor' && ['moisture', 'door', 'window', 'opening'].includes(hass.states[id]?.attributes.device_class));
@@ -1359,9 +1479,9 @@ const CARDS = {
   },
   'domov-button': {
     kind: 'button', name: 'Tlačítko', description: 'Spustí skript nebo akci, umí se zeptat a jde zamknout.', fields: ['entity', 'confirm', 'lock', 'restricted', 'restricted_message', 'side', 'accent', 'tint'],
-    form: () => [entity('entity', ['script', 'button', 'scene', 'switch']), NAMING, text('confirm'), flag('lock'), TAP],
+    form: () => [entity('entity', BUTTON_DOMAINS), NAMING, text('confirm'), flag('lock'), TAP],
     stub: (hass, all) => ({ entity: all.find((id) => id.startsWith('script.')) }),
-    suggest: (hass, id) => (['script', 'button', 'scene'].includes(domainOf(id)) ? [{ config: { entity: id } }] : null),
+    suggest: (hass, id) => (['script', 'button', 'input_button', 'scene'].includes(domainOf(id)) ? [{ config: { entity: id } }] : null),
   },
   'domov-media': {
     kind: 'media', name: 'Přehrávač', description: 'Co hraje a ovládání, nebo jen hlasitost.', fields: ['entity', 'show', 'place', 'volume', 'min', 'max', 'step', 'value'],
@@ -1371,11 +1491,11 @@ const CARDS = {
     suggest: (hass, id) => (domainOf(id) === 'media_player' ? [{ label: 'Přehrávač', config: { entity: id, volume: true } }, { label: 'Jen hlasitost', config: { entity: id, show: 'volume' } }] : null),
   },
   'domov-network': {
-    kind: 'network', name: 'Síť', description: 'Zařízení z routeru, Wi-Fi bod nebo jeho připojení.', fields: ['entity', 'show', 'clients', 'link', 'key', 'optional'],
+    kind: 'network', name: 'Síť', description: 'Zařízení v síti (device_tracker), Wi-Fi bod nebo jeho připojení.', fields: ['entity', 'show', 'clients', 'link', 'key', 'optional'],
     form: () => [entity('entity'), select('show', { device: 'Zařízení v síti', point: 'Wi-Fi bod', link: 'Přes co je bod připojený' }), { ...NAMING, ...only('show', 'point', 'link') },
       { ...entity('clients', 'sensor'), ...only('show', 'point') }, flag('optional', only('show', 'point')), { ...entity('link', 'sensor'), ...only('show', 'point') }, { ...text('key'), ...only('show', 'point', 'link') }, TAP],
-    stub: (hass, all) => ({ entity: all.find((id) => id.endsWith('_uzel')) || all[0], show: 'device' }),
-    suggest: (hass, id) => (/^sensor\..*_uzel$/.test(id) ? [{ config: { entity: id, show: 'device' } }] : null),
+    stub: (hass, all) => ({ entity: all.find((id) => id.endsWith('_uzel')) || all.find((id) => id.startsWith('device_tracker.')), show: 'device' }),
+    suggest: (hass, id) => (NETWORK_ENTITY.test(id) ? [{ config: { entity: id, show: 'device' } }] : null),
   },
   'domov-people': {
     kind: 'person', name: 'Kdo je doma', description: 'Fotky lidí a kde právě jsou.', fields: ['people', 'shorten'],
@@ -1383,9 +1503,9 @@ const CARDS = {
     stub: (hass) => ({ people: Object.keys(hass.states).filter((id) => id.startsWith('person.')).slice(0, 2).map((id) => ({ entity: id, name: hass.states[id].attributes.friendly_name, place: id })) }),
   },
   'domov-camera': {
-    kind: 'visit', name: 'Snímek z kamery', description: 'Kdo naposledy přišel. 0 je poslední návštěva, 1 předposlední…', fields: ['entity', 'source', 'index'],
-    form: () => [{ name: 'index', selector: { number: { min: 0, max: 20, mode: 'box' } } }, entity('entity', 'image'), TAP],
-    stub: () => ({ index: 0 }),
+    kind: 'visit', name: 'Snímek z kamery', description: 'Poslední snímek kamery nebo obrázek. Umí i návštěvy z Frigate.', fields: ['entity', 'source', 'index'],
+    form: () => [entity('entity', ['image', 'camera']), ...(store.data.sources.camera_visits ? [{ name: 'index', selector: { number: { min: 0, max: 100, step: 1, mode: 'box' } } }] : []), TAP],
+    stub: (hass, all) => ({ entity: all.find((id) => id.startsWith('image.')) || all.find((id) => id.startsWith('camera.')), index: 0 }),
   },
   'domov-tile': {
     kind: 'tile', name: 'Obecná dlaždice', description: 'Hodnota libovolné entity s vlastním textem, barvou a pruhem.',
@@ -1404,22 +1524,558 @@ const CARDS = {
 const LABELS = {
   room: 'Pokoj', show: 'Co ukázat', entity: 'Entita', name: 'Název', icon: 'Ikona', place: 'Místo', value: 'Hodnota', unit: 'Jednotka (malá)', label: 'Text v pruhu', color: 'Barva', bar: 'Naplnění pruhu', strip: 'Pruh',
   tap_action: 'Po klepnutí', confirm: 'Zeptat se před provedením', lock: 'Jen pro správce a vybrané', volume: 'Přidat hlasitost', max: 'Největší hlasitost', timer: 'Časovač', power: 'Senzor příkonu',
-  automation: 'Automatizace, která zapíná', phase: 'Fáze cyklu', end: 'Konec', program: 'Program', last: 'Naposledy dosušila', clients: 'Počet zařízení', optional: 'Smí být vypnutý', link: 'Senzor s propojením bodů',
+  automation: 'Automatizace, která zapíná', phase: 'Fáze cyklu', end: 'Konec', program: 'Program', last: 'Naposledy skončila', clients: 'Počet zařízení', optional: 'Smí být vypnutý', link: 'Senzor s propojením bodů',
   key: 'Klíč bodu v senzoru', people: 'Lidé', index: 'Kolikátá návštěva',
 };
 const HELP = {
-  room: 'Pokoje a jejich čidla jsou v domov.yaml.', value: 'Třeba {} pro stav, {sensor.x|1} pro číslo na jedno desetinné místo.', label: 'Stejný zápis jako u hodnoty.', color: 'Název barvy, nebo pravidla. První, které platí, vyhraje.',
+  room: 'Pokoje z domov.yaml a pak oblasti z HA.', value: 'Třeba {} pro stav, {sensor.x|1} pro číslo na jedno desetinné místo.', label: 'Stejný zápis jako u hodnoty.', color: 'Název barvy, nebo pravidla. První, které platí, vyhraje.',
   bar: 'Entita s procenty, nebo {entity, max}.', confirm: 'Text otázky. Prázdné = neptat se.', people: 'Seznam: entity, name, place.',
 };
-const ALL_FIELDS = new Set(Object.values(CARDS).flatMap((card) => card.fields));
+// ------------------------------------------------------------------------------------------------------------------ checks
+//
+// Everything written in a card is checked when the card is created, so that a typo is an error with an explanation and not a tile that silently shows
+// something else. What only looks strange (an entity that does not exist, a setting without effect) is a note visible while editing the dashboard.
 
-/** Settings unknown to all cards belong to Home Assistant or to card-mod, those are not our business. */
-function checkFields(card, config) {
-  const wrong = Object.keys(config).filter((key) => ALL_FIELDS.has(key) && !COMMON.includes(key) && !card.fields.includes(key));
-  if (wrong.length) {
-    throw new Error(`${card.name}: nastavení „${wrong.join('“, „')}“ sem nepatří. Tahle karta zná: ${[...card.fields, ...COMMON].filter((key) => key !== 'kind').join(', ')}.`);
+const ALL_FIELDS = new Set(Object.values(CARDS).flatMap((card) => card.fields));
+/** Settings of Home Assistant itself and of card-mod. */
+const FOREIGN = ['type', 'grid_options', 'layout_options', 'view_layout', 'visibility', 'card_mod', 'disabled', 'title'];
+const TESTS = ['state', 'not', 'above', 'below', 'starts', 'contains', 'known', 'older_than_days'];
+const CONDITION = ['entity', ...TESTS, 'if'];
+const ACTIONS = ['more-info', 'toggle', 'navigate', 'url', 'perform-action', 'call-service', 'assist', 'fire-dom-event', 'none'];
+const COLORS = ['red', 'orange', 'amber', 'yellow', 'green', 'blue', 'grey', 'pink', 'purple', 'deep-purple', 'indigo', 'light-blue', 'cyan', 'teal', 'light-green', 'lime', 'deep-orange', 'brown', 'light-grey',
+  'dark-grey', 'blue-grey', 'black', 'white', 'primary', 'accent', 'disabled', 'primary-text', 'secondary-text', 'error', 'warning', 'success', 'info'];
+const ENTITY = /^[a-z][a-z0-9_]*\.[a-z0-9_]+$/;
+const OPERAND = /^(-?\d+(\.\d+)?|(\.[^.{}|]+)+|[a-z][a-z0-9_]*\.[a-z0-9_]+(\.[^.{}|]+)*)$/;
+const ICON = /^[a-z][a-z0-9_-]*:[a-z0-9_-]+$/;
+/** Settings that work only in some views; elsewhere they have no effect. */
+const USED_BY = {
+  slider: ['light'], timer: ['timer_switch'], power: ['timer_switch'], connected: ['timer_switch'], minutes: ['timer_switch'], empty_water: ['timer_switch'], automation: ['timer_switch', 'contact'],
+  memory: ['contact'], door: ['contact'], type_of: ['contact'], phase: ['appliance'], end: ['appliance'], program: ['appliance'], last: ['appliance'], air_quality: ['weather'],
+  volume: ['media'], min: ['volume'], max: ['volume'], step: ['volume'], place: ['light', 'media', 'volume'], clients: ['wifi_point'], optional: ['wifi_point'], link: ['wifi_point'], key: ['wifi_point', 'link'],
+};
+
+/** The most similar word, if there is any close enough to be a typo. Swapped neighbouring letters count as one mistake. */
+const similar = (word, options) => {
+  const distance = (a, b) => {
+    const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+    d[0] = [...Array(b.length + 1).keys()];
+    for (let i = 1; i <= a.length; i += 1) {
+      for (let j = 1; j <= b.length; j += 1) {
+        d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+          d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+        }
+      }
+    }
+    return d[a.length][b.length];
+  };
+  const text = String(word).toLowerCase();
+  const [best] = options.map(String).map((option) => [distance(text, option), option]).sort(([a], [b]) => a - b);
+  return best && best[0] <= Math.max(1, Math.floor(text.length / 3)) ? best[1] : undefined;
+};
+const unknownWord = (word, options, all = options) => {
+  const near = similar(word, options);
+  return `neznám „${word}“${near ? `, nemá to být „${near}“?` : `. Možnosti: ${all.join(', ')}.`}`;
+};
+const isObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
+const isEmpty = (value) => value === undefined || value === null || value === '';
+
+class Check {
+  constructor(card, original) {
+    this.card = card;
+    // The editor keeps emptied fields as empty texts.
+    this.config = Object.fromEntries(Object.entries(original).filter(([, value]) => !isEmpty(value)));
+    this.notes = [];
+    this.entities = new Set();
+    this.actions = new Set();
+    this.names();
+    for (const [key, value] of Object.entries(this.config)) {
+      FIELDS[key]?.(this, value, LABELS[key] ? `${LABELS[key]} (${key})` : key);
+    }
+    this.together();
+  }
+
+  fail(where, message) {
+    throw new Error(`${this.card.name}: ${where ? `${where}: ` : ''}${message}`);
+  }
+
+  /** Settings of other cards and typos. */
+  names() {
+    const own = [...this.card.fields, ...COMMON].filter((key) => key !== 'kind');
+    for (const key of Object.keys(this.config)) {
+      if (own.includes(key) || FOREIGN.includes(key)) {
+        continue;
+      }
+      if (ALL_FIELDS.has(key)) {
+        this.fail('', `nastavení „${key}“ sem nepatří. Tahle karta zná: ${own.join(', ')}.`);
+      }
+      const near = similar(key, own);
+      if (near) {
+        this.fail('', `neznám nastavení „${key}“, nemá to být „${near}“?`);
+      }
+      this.notes.push(`Nastavení „${key}“ nic nedělá`);
+    }
+  }
+
+  /** Settings that are right one by one but not together. */
+  together() {
+    const c = this.config;
+    const domain = domainOf(c.entity || '');
+    const { kind } = this.card;
+    if (kind === 'device' && c.entity && c.show === undefined) {
+      if (c.timer && domain !== 'switch') {
+        this.fail(LABELS.timer, `patří jen k zásuvce (switch.…), tady je ${c.entity}`);
+      }
+      if (!c.timer && (c.phase || c.end || c.program) && !['sensor', 'binary_sensor', 'switch'].includes(domain)) {
+        this.fail('Program', `nastavení sušičky, pračky nebo myčky potřebuje senzor se stavem spotřebiče, tady je ${c.entity}`);
+      }
+    }
+    if (kind === 'button' && c.entity && !c.tap_action && !BUTTON_DOMAINS.includes(domain)) {
+      this.fail(LABELS.entity, `${c.entity} nejde spustit. Vyber ${BUTTON_DOMAINS.join(', ')}, nebo nastav ${LABELS.tap_action.toLowerCase()} (tap_action).`);
+    }
+    if (kind === 'media' && c.entity) {
+      const allowed = KINDS.media(c) === 'media' ? ['media_player'] : ['media_player', 'number', 'input_number'];
+      if (!allowed.includes(domain)) {
+        this.fail(LABELS.entity, `čekám ${allowed.join(', ')}, tady je ${c.entity}`);
+      }
+    }
+    if (c.min !== undefined && c.max !== undefined && c.min >= c.max) {
+      this.fail('max', `musí být víc než min (${c.min})`);
+    }
+    if (kind === 'network' && c.entity) {
+      const view = KINDS.network(c);
+      if (view === 'network_device' && !NETWORK_ENTITY.test(c.entity)) {
+        this.fail(LABELS.entity, `zařízení v síti je device_tracker.… nebo sensor.…_uzel, tady je ${c.entity}`);
+      }
+      if ((view === 'link' || c.link) && !c.key) {
+        this.fail(LABELS.key, 'chybí, podle něj se bod najde v senzoru');
+      }
+    }
+    if (kind === 'tile' && c.levels && c.value) {
+      this.notes.push('„value“ se vedle „levels“ neukáže');
+    }
+    const view = KINDS[kind](c);
+    const idle = Object.keys(c).filter((key) => USED_BY[key] && c[key] !== false && !USED_BY[key].includes(view) && this.card.fields.includes(key));
+    if (idle.length) {
+      this.notes.push(`Tady nic nedělá: ${idle.map((key) => LABELS[key] || key).join(', ')}`);
+    }
+  }
+
+  /** What has to be filled in before the card can show anything. */
+  needed() {
+    const c = this.config;
+    switch (this.card.kind) {
+      case 'room': return c.room ? '' : 'Vyber pokoj';
+      case 'person': return c.people?.length ? '' : 'Přidej lidi';
+      case 'button': return c.entity || c.tap_action ? '' : 'Vyber entitu nebo akci';
+      case 'visit': return c.entity || c.source || store.data.sources.camera_visits ? '' : 'Vyber entitu';
+      case 'tile': return ['entity', 'name', 'value', 'levels'].some((key) => c[key] !== undefined) ? '' : 'Vyber entitu';
+      default: return c.entity ? '' : 'Vyber entitu';
+    }
+  }
+
+  // ---- parts
+
+  known(value, options, where) {
+    if (!options.includes(value)) {
+      this.fail(where, unknownWord(value, options));
+    }
+  }
+
+  keys(value, options, where) {
+    if (!isObject(value)) {
+      this.fail(where, `čekám položky ${options.join(', ')}`);
+    }
+    const wrong = Object.keys(value).find((key) => !options.includes(key));
+    if (wrong) {
+      this.fail(where, unknownWord(wrong, options));
+    }
+  }
+
+  yesNo(value, where) {
+    if (typeof value !== 'boolean') {
+      this.fail(where, `čekám true nebo false, ne „${value}“`);
+    }
+  }
+
+  number(value, where, min, max, whole = false) {
+    if (typeof value !== 'number' || !isFinite(value) || value < min || value > max || (whole && !Number.isInteger(value))) {
+      this.fail(where, `čekám ${whole ? 'celé ' : ''}číslo${max < 1e5 ? ` ${min} až ${max}` : min > 0 ? ' větší než 0' : ' (bez uvozovek)'}, ne „${value}“`);
+    }
+  }
+
+  list(value, where) {
+    if (!Array.isArray(value) || !value.length) {
+      this.fail(where, 'čekám seznam (každá položka začíná pomlčkou)');
+    }
+    return value;
+  }
+
+  entity(value, where, ...domains) {
+    if (isEmpty(value)) {
+      this.fail(where, 'chybí entita');
+    }
+    if (typeof value !== 'string' || !ENTITY.test(value)) {
+      this.fail(where, `„${value}“ není entita, správně je třeba ${domains[0] || 'sensor'}.nazev`);
+    }
+    if (domains.length && !domains.includes(domainOf(value))) {
+      this.fail(where, `čekám ${domains.map((domain) => `${domain}.…`).join(' nebo ')}, ne ${value}`);
+    }
+    this.entities.add(value);
+  }
+
+  /** Entity, attribute, number or a calculation. */
+  path(value, where) {
+    for (const part of String(value).trim().split(/\s+[-+*/]\s+/)) {
+      if (part === '' || part.startsWith('.')) {
+        if (this.card.kind === 'tile' && !this.config.entity) {
+          this.fail(where, `„{${value}}“ ukazuje na entitu dlaždice, ale ta není vybraná`);
+        }
+        if (part === '' && String(value).trim() !== '') {
+          this.fail(where, `ve výpočtu „${value}“ něco chybí`);
+        }
+      }
+      if (part !== '' && !OPERAND.test(part)) {
+        this.fail(where, `„${part}“ není entita, atribut ani číslo. Správně je třeba sensor.teplota; kolem znamének + - * / musí být mezery a závorky výpočet neumí.`);
+      }
+      const [domain, id] = part.split('.');
+      if (/^[a-z]/.test(part)) {
+        this.entities.add(`${domain}.${id}`);
+      }
+    }
+  }
+
+  script(value, where) {
+    try {
+      return new Function('entity', 'states', 'hass', 'variables', value.replace(/^\s*\[\[\[/, '').replace(/\]\]\]\s*$/, ''));
+    } catch (err) {
+      return this.fail(where, `chyba v JavaScriptu: ${err.message}`);
+    }
+  }
+
+  /** Text with {placeholders}. */
+  text(value, where) {
+    if (typeof value === 'number') {
+      return;
+    }
+    if (typeof value !== 'string') {
+      this.fail(where, `čekám text, ne „${value}“`);
+    }
+    if (value.trimStart().startsWith('[[[')) {
+      this.script(value, where);
+      return;
+    }
+    if (/\{\{|\{%/.test(value)) {
+      this.fail(where, 'šablony HA ({{ … }}) tady nefungují. Stav entity je {sensor.teplota}, na cokoli složitějšího je lepší pomocník v HA.');
+    }
+    const tokens = [...value.matchAll(/\{([^{}]*)\}/g)].map(([, token]) => token);
+    if (/[{}]/.test(value.replace(/\{[^{}]*\}/g, ''))) {
+      this.fail(where, `v „${value}“ nesedí složené závorky`);
+    }
+    for (const token of tokens) {
+      const [path, ...formats] = token.split('|').map((part) => part.trim());
+      path.split(' – ').forEach((item) => this.path(item, where));
+      formats.forEach((format, i) => {
+        const [most, least = 0] = format.split('.').map(Number);
+        const digits = /^\d(\.\d)?$/.test(format);
+        const later = /^plus\d+$/.test(format);
+        if (digits ? least > most : !later && !FORMATS[format]) {
+          this.fail(where, digits ? `„${format}“: první číslo je nejvyšší a druhé nejnižší počet desetinných míst` : `formát ${unknownWord(format, Object.keys(FORMATS), ['0', '1', '2', ...Object.keys(FORMATS), 'plus30'])}`);
+        }
+        if (later && i === formats.length - 1) {
+          this.fail(where, `za „${format}“ patří ještě time, when nebo date`);
+        }
+      });
+    }
+  }
+
+  /** One value, values by state, or a list of rules. "results" are the names under which a rule has its result. */
+  choice(value, where, results, leaf) {
+    if (Array.isArray(value)) {
+      this.list(value, where).forEach((item, i) => {
+        const at = `${where}, ${i + 1}. položka`;
+        const last = i === value.length - 1;
+        if (!isObject(item)) {
+          if (!last) {
+            this.fail(at, `„${item}“ je bez podmínky, platí vždy, a proto musí být poslední`);
+          }
+          leaf(item, at);
+          return;
+        }
+        this.keys(item, [...CONDITION, ...results], at);
+        const result = results.find((key) => item[key] !== undefined);
+        if (!result) {
+          this.fail(at, `chybí „${results[0]}“, tedy co se má ukázat`);
+        }
+        if (!last && !CONDITION.some((key) => item[key] !== undefined)) {
+          this.fail(at, 'je bez podmínky, platí vždy, a proto musí být poslední');
+        }
+        if (CONDITION.some((key) => item[key] !== undefined)) {
+          this.condition(item, at);
+        }
+        leaf(item[result], at);
+      });
+    } else if (isObject(value)) {
+      if ([...CONDITION, ...results].some((key) => key in value)) {
+        this.fail(where, 'pravidlo patří do seznamu, dej před něj pomlčku');
+      }
+      if (this.card.kind === 'tile' && !this.config.entity) {
+        this.fail(where, 'hodnoty podle stavu potřebují vybranou entitu');
+      }
+      Object.entries(value).forEach(([state, item]) => leaf(item, `${where}, stav „${state}“`));
+    } else {
+      leaf(value, where);
+    }
+  }
+
+  content(value, where) {
+    this.choice(value, where, ['text'], (item, at) => (item && typeof item === 'object' ? this.content(item, at) : isEmpty(item) || this.text(item, at)));
+  }
+
+  icon(value, where) {
+    this.choice(value, where, ['icon', 'text'], (item, at) => {
+      if (isEmpty(item)) {
+        return;
+      }
+      if (typeof item === 'string' && item.includes('{')) {
+        this.text(item, at);
+      } else if (typeof item !== 'string' || (!ICON.test(item) && !item.trimStart().startsWith('[[['))) {
+        this.fail(at, `„${item}“ není ikona, správně je třeba mdi:lamp`);
+      }
+    });
+  }
+
+  color(value, where) {
+    this.choice(value, where, ['color'], (item, at) => {
+      if (typeof item === 'string' && /^\s*\[\[\[/.test(item)) {
+        this.script(item, at);
+      } else if (item === value && typeof item === 'string' && item.includes('{')) {
+        this.text(item, at);
+      } else if (!COLORS.includes(item)) {
+        this.fail(at, `barvu ${unknownWord(item, COLORS, COLORS.slice(0, 9))}`);
+      }
+    });
+  }
+
+  condition(rule, where) {
+    if (rule.entity !== undefined) {
+      [].concat(rule.entity).forEach((path) => (typeof path === 'string' ? this.path(path, where) : this.fail(where, `„${path}“ není entita`)));
+      if (!TESTS.some((key) => rule[key] !== undefined)) {
+        this.fail(where, `u entity ${rule.entity} chybí podmínka (${TESTS.join(', ')})`);
+      }
+    } else if (TESTS.some((key) => rule[key] !== undefined)) {
+      this.path('', where);
+    }
+    for (const key of ['state', 'not', 'starts', 'contains']) {
+      if (rule[key] !== undefined && [].concat(rule[key]).some((item) => item === null || typeof item === 'object')) {
+        this.fail(where, `„${key}“ čeká text nebo seznam textů`);
+      }
+    }
+    for (const key of ['above', 'below']) {
+      if (rule[key] !== undefined && typeof rule[key] !== 'number') {
+        if (typeof rule[key] !== 'string') {
+          this.fail(where, `„${key}“ čeká číslo nebo entitu`);
+        }
+        this.path(rule[key], `${where}, ${key}`);
+      }
+    }
+    if (Number(rule.above) >= Number(rule.below)) {
+      this.fail(where, `nic není zároveň nad ${rule.above} a pod ${rule.below}`);
+    }
+    if (rule.state !== undefined && rule.not !== undefined && [].concat(rule.state).every((item) => [].concat(rule.not).map(String).includes(String(item)))) {
+      this.fail(where, '„state“ a „not“ se vylučují, nikdy to nebude platit');
+    }
+    if (rule.known !== undefined) {
+      this.yesNo(rule.known, `${where}, known`);
+    }
+    if (rule.older_than_days !== undefined) {
+      this.number(rule.older_than_days, `${where}, older_than_days`, 0, 36500);
+    }
+    this.conditions(rule.if, `${where}, if`);
+  }
+
+  /** Content of "if": one condition or a list of them. */
+  conditions(value, where) {
+    [].concat(value ?? []).forEach((item) => {
+      this.keys(item, CONDITION, where);
+      if (!Object.keys(item).length) {
+        this.fail(where, 'podmínka je prázdná');
+      }
+      this.condition(item, where);
+    });
+  }
+
+  action(value, where) {
+    if (Array.isArray(value)) {
+      this.list(value, where).forEach((item, i) => {
+        const at = `${where}, ${i + 1}. položka`;
+        if (!isObject(item)) {
+          this.fail(at, 'čekám položky if a action');
+        }
+        if (item.if === undefined && i < value.length - 1) {
+          this.fail(at, 'je bez „if“, platí vždy, a proto musí být poslední');
+        }
+        this.conditions(item.if, at);
+        this.action(Object.fromEntries(Object.entries(item).filter(([key]) => key !== 'if')), at);
+      });
+      return;
+    }
+    if (!isObject(value)) {
+      this.fail(where, `čekám položku action, třeba „action: more-info“, ne „${value}“`);
+    }
+    if (typeof value.action === 'string' && value.action.trimStart().startsWith('[[[')) {
+      return;
+    }
+    if (value.action === undefined) {
+      this.fail(where, 'chybí „action“');
+    }
+    this.known(value.action, ACTIONS, where);
+    const service = value.perform_action ?? value.service;
+    const plain = (text) => typeof text === 'string' && !text.trimStart().startsWith('[[[');
+    if (['perform-action', 'call-service'].includes(value.action)) {
+      if (isEmpty(service) || (plain(service) && !ENTITY.test(service))) {
+        this.fail(where, isEmpty(service) ? 'vyber, která akce se má provést (perform_action)' : `„${service}“ není akce, správně je třeba light.turn_on`);
+      }
+      if (plain(service)) {
+        this.actions.add(service);
+      }
+      [].concat(value.target?.entity_id ?? []).filter(plain).forEach((id) => this.entity(id, `${where}, target`));
+    }
+    if (value.action === 'navigate' && isEmpty(value.navigation_path)) {
+      this.fail(where, 'vyber stránku (navigation_path)');
+    }
+    if (value.action === 'url' && isEmpty(value.url_path)) {
+      this.fail(where, 'chybí adresa (url_path)');
+    }
+    if (value.action === 'toggle' && !this.config.entity && !value.entity && this.card.kind === 'tile') {
+      this.fail(where, 'není co přepínat, vyber entitu');
+    }
+    if (plain(value.entity)) {
+      this.entity(value.entity, where);
+    }
+  }
+
+  button(value, where) {
+    this.keys(value, ['name', 'icon', 'title', 'tap_action', 'active', 'show', 'wide'], where);
+    if (isEmpty(value.name) && isEmpty(value.icon)) {
+      this.fail(where, 'tlačítko potřebuje name nebo icon');
+    }
+    if (value.tap_action === undefined) {
+      this.fail(where, 'tlačítko nic nedělá, chybí tap_action');
+    }
+    this.action(value.tap_action, `${where}, tap_action`);
+    isEmpty(value.name) || this.content(value.name, `${where}, name`);
+    isEmpty(value.icon) || this.icon(value.icon, `${where}, icon`);
+    this.test(value.active, `${where}, active`);
+    if (typeof value.show === 'object') {
+      this.conditions(value.show, `${where}, show`);
+    }
+  }
+
+  /** true/false, or conditions. */
+  test(value, where) {
+    if (value && typeof value === 'object') {
+      this.conditions(value, where);
+    } else if (value !== undefined && !(typeof value === 'string' && value.trimStart().startsWith('[[['))) {
+      this.yesNo(value, where);
+    }
   }
 }
+
+const BUTTON_DOMAINS = ['script', 'button', 'input_button', 'scene', 'switch', 'input_boolean'];
+const NETWORK_ENTITY = /^(device_tracker\..+|sensor\..+_uzel)$/;
+const contentField = (check, value, where) => check.content(value, where);
+const entityField = (...domains) => (check, value, where) => check.entity(value, where, ...domains);
+const numberField = (...range) => (check, value, where) => check.number(value, where, ...range);
+const optionField = (...options) => (check, value, where) => check.known(value, options, where);
+const yesNoField = (check, value, where) => check.yesNo(value, where);
+const buttonsField = (check, value, where) => check.list(value, where).forEach((item, i) => check.button(item, `${where}, ${i + 1}. tlačítko`));
+const wordField = (check, value, where) => (typeof value === 'string' ? undefined : check.fail(where, `čekám text, ne „${value}“`));
+
+/** What each setting may contain. */
+const FIELDS = {
+  name: contentField, label: contentField, warning: contentField, value: contentField, unit: contentField, side: contentField, place: contentField,
+  icon: (check, value, where) => check.icon(value, where), color: (check, value, where) => check.color(value, where), icon_color: (check, value, where) => check.color(value, where),
+  tap_action: (check, value, where) => check.action(value, where), icon_tap_action: (check, value, where) => check.action(value, where),
+  refresh: numberField(1, 3600), columns: numberField(1, 48, true), rows: (check, value, where) => value === 'auto' || check.number(value, where, 1, 30, true),
+  entity: (check, value, where) => check.entity(value, where, ...(check.card.kind === 'visit' ? ['image', 'camera'] : [])),
+  room: wordField, key: wordField, confirm: wordField, restricted_message: wordField,
+  // Rooms arrive later than cards, so only what can be shown is checked here.
+  show: (check, value, where) => {
+    const options = { room: Object.keys(ROOM_SHOWS), device: ['offline'], media: ['player', 'volume'], network: ['device', 'point', 'link'] }[check.card.kind];
+    [].concat(value).forEach((item) => check.known(item, options, where));
+    KINDS[check.card.kind](check.config);
+  },
+  strip: optionField('always', 'warning', 'none', 'filled'), type_of: optionField('door', 'window'), restricted: optionField(true, false, 'admin'),
+  slider: yesNoField, empty_water: yesNoField, door: yesNoField, optional: yesNoField, lock: yesNoField, volume: yesNoField,
+  timer: entityField('timer'), power: entityField('sensor'), connected: entityField('binary_sensor'), automation: entityField('automation'), phase: entityField('sensor', 'select'),
+  end: entityField('sensor', 'input_datetime'), program: entityField('sensor', 'select', 'input_select'), last: entityField('sensor', 'input_datetime'), air_quality: entityField('sensor'),
+  clients: entityField('sensor'), link: entityField('sensor'), source: entityField('sensor'),
+  minutes: (check, value, where) => check.list(value, where).forEach((item) => check.number(item, where, 1, 1440, true)),
+  memory: (check, value, where) => {
+    if (!/^[a-z0-9_]+$/.test(value)) {
+      check.fail(where, 'čekám začátek názvu pomocníků, třeba loznice_okno');
+    }
+    ['otevreno', 'zavreno'].forEach((end) => check.entities.add(`input_datetime.${value}_${end}`));
+  },
+  min: numberField(-1e6, 1e6), max: numberField(-1e6, 1e6), step: numberField(0.01, 1e6), index: numberField(0, 100, true),
+  accent: (check, value, where) => check.list(value, where).forEach((item) => check.known(item, COLORS, where)),
+  tint: (check, value, where) => check.test(value, where),
+  bar: (check, value, where) => {
+    if (typeof value === 'number') {
+      check.number(value, where, 0, 100);
+    } else if (isObject(value)) {
+      check.keys(value, ['entity', 'max'], where);
+      check.path(value.entity ?? '', where);
+      if (value.max === undefined) {
+        check.fail(where, 'chybí „max“, z čeho se mají počítat procenta');
+      }
+      typeof value.max === 'number' ? check.number(value.max, `${where}, max`, 0.001, 1e12) : check.path(value.max, `${where}, max`);
+    } else if (typeof value === 'string' && value.trimStart().startsWith('[[[')) {
+      check.script(value, where);
+    } else if (typeof value === 'string') {
+      check.path(value === 'state' ? '' : value, where);
+    } else {
+      check.fail(where, 'čekám „state“, entitu, číslo 0 až 100, nebo {entity, max}');
+    }
+  },
+  corner: (check, value, where) => {
+    if (!Array.isArray(value)) {
+      check.content(value, where);
+      return;
+    }
+    check.list(value, where).forEach((line) => {
+      check.keys(line, ['text', 'color'], where);
+      check.content(line.text ?? check.fail(where, 'chybí „text“'), where);
+      line.color === undefined || check.color(line.color, `${where}, color`);
+    });
+  },
+  levels: (check, value, where) => check.list(value, where).forEach((level) => {
+    check.keys(level, ['entity', 'name', 'color'], where);
+    check.entity(level.entity, where);
+    if (isEmpty(level.name) || typeof level.color !== 'string') {
+      check.fail(where, 'každý sloupec potřebuje entity, name a color');
+    }
+  }),
+  buttons: buttonsField, controls: buttonsField,
+  volume_row: (check, value, where) => {
+    check.keys(value, ['entity', 'min', 'max', 'buttons'], where);
+    check.entity(value.entity, where, 'input_number');
+    value.buttons === undefined || buttonsField(check, value.buttons, where);
+  },
+  people: (check, value, where) => (Array.isArray(value) ? value : check.fail(where, 'čekám seznam (každá položka začíná pomlčkou)')).forEach((person) => {
+    check.keys(person, ['entity', 'name', 'place'], where);
+    check.entity(person.entity, where, 'person', 'device_tracker');
+    person.place === undefined || check.entity(person.place, `${where}, place`);
+  }),
+  shorten: (check, value, where) => {
+    try {
+      return new RegExp(value);
+    } catch (_) {
+      return check.fail(where, `„${value}“ není platný regulární výraz`);
+    }
+  },
+};
 
 const PLAIN = ['name', 'icon', 'value', 'unit', 'label', 'place'];
 const register = (type, card) => {
@@ -1517,11 +2173,11 @@ class RoomPage extends HTMLElement {
   static built = new Map();
 
   static async generate(config, hass) {
-    const { rooms } = await store.ready(hass);
-    const room = rooms[config.room];
+    await store.ready(hass);
+    const room = findRoom(hass, config.room);
     RoomPage.built.set(JSON.stringify(config), JSON.stringify(room));
     if (!room) {
-      throw new Error(`Pokoj „${config.room}“ není v domov.yaml. Jsou tam: ${Object.keys(rooms).join(', ')}.`);
+      throw new Error(config.room ? `Pokoj „${config.room}“ není v domov.yaml ani v oblastech HA. Na výběr: ${Object.keys(roomNames(hass)).join(', ')}.` : 'Vyber pokoj.');
     }
     return { type: 'sections', cards: [], ...oneOf(config.page ?? 'room', PAGES)(config.room, room) };
   }
@@ -1529,7 +2185,7 @@ class RoomPage extends HTMLElement {
   /** A change of domov.yaml rebuilds the open page. */
   static shouldRegenerate(config) {
     const key = JSON.stringify(config);
-    return RoomPage.built.has(key) && RoomPage.built.get(key) !== JSON.stringify(store.data.rooms[config.room]);
+    return RoomPage.built.has(key) && RoomPage.built.get(key) !== JSON.stringify(findRoom(store.hass, config.room));
   }
 }
 
@@ -1544,8 +2200,9 @@ class RoomSection extends RoomPage {
   }
 
   static async getStubConfig(hass) {
-    const { rooms } = await store.ready(hass);
-    return { type: 'custom:domov-room', room: Object.keys(rooms).find((key) => rooms[key].temperature) || Object.keys(rooms)[0] };
+    await store.ready(hass);
+    const rooms = Object.keys(roomNames(hass));
+    return { type: 'custom:domov-room', room: rooms.find((key) => findRoom(hass, key).temperature) || rooms[0] };
   }
 
   static getConfigElement() {
@@ -1588,7 +2245,7 @@ if (!customElements.get('ll-strategy-section-domov-room')) {
   customElements.define('domov-section-editor', SectionEditor);
   customElements.define('ll-strategy-section-domov-room', RoomSection);
   (window.customStrategies ??= []).push({
-    type: 'domov-room', strategyType: 'section', name: 'Domov – Pokoj', description: 'Senzory, světla a odvlhčovač pokoje z domov.yaml. Jde převést na běžnou sekci.',
+    type: 'domov-room', strategyType: 'section', name: 'Domov – Pokoj', description: 'Senzory, světla a odvlhčovač pokoje z domov.yaml nebo z oblasti v HA. Jde převést na běžnou sekci.',
     documentationURL: 'https://github.com/Ma1984/ha-home#nový-pokoj',
   });
 }

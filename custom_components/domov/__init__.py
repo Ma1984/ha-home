@@ -22,10 +22,13 @@ from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.service import async_register_admin_service
+from homeassistant.helpers.start import async_at_started
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
 from . import blueprints, theme
-from .const import DOMAIN, ISSUE_INVALID, SETTINGS_FILE, SIGNAL_UPDATED, STATIC_URL, TILE_FILE, WATCH_SECONDS
+from .const import DOMAIN, ISSUE_INVALID, ISSUE_SUSPICIOUS, SETTINGS_FILE, SIGNAL_UPDATED, STATIC_URL, TILE_FILE, WATCH_SECONDS
+from .review import async_review, async_review_users
 from .settings import SettingsError, SettingsFile
 
 _LOGGER = logging.getLogger(__name__)
@@ -40,6 +43,7 @@ class DomovData:
     file: SettingsFile
     settings: dict[str, Any] = field(default_factory=dict)
     stamp: tuple[int, int] | None = None
+    suspicious: bool = False
 
 
 type DomovConfigEntry = ConfigEntry[DomovData]
@@ -82,10 +86,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: DomovConfigEntry) -> boo
     entry.runtime_data = DomovData(SettingsFile(hass.config.config_dir))
     try:
         await async_load_settings(hass, entry, force=True)
-    except SettingsError:
+    except SettingsError as err:
         # The dashboard still has to work, the issue in Repairs says what to fix.
-        _LOGGER.error("The settings are not valid, the tiles use default values")
-        theme.async_apply(hass, {})
+        _LOGGER.error("%s is not valid, the last valid version is used: %s", SETTINGS_FILE, err)
+        entry.runtime_data.settings = await _last_valid(hass).async_load() or {}
+        theme.async_apply(hass, entry.runtime_data.settings)
 
     try:
         await blueprints.async_install(hass)
@@ -102,6 +107,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: DomovConfigEntry) -> boo
             await async_load_settings(hass, entry)
         except SettingsError as err:
             _LOGGER.warning("%s is not valid, the previous version stays in use: %s", SETTINGS_FILE, err)
+        if entry.runtime_data.suspicious:
+            # The missing entity may have been only slow to start, or it was fixed in Home Assistant.
+            await async_review_settings(hass, entry)
 
     entry.async_on_unload(async_track_time_interval(hass, watch, timedelta(seconds=WATCH_SECONDS)))
 
@@ -110,13 +118,43 @@ async def async_setup_entry(hass: HomeAssistant, entry: DomovConfigEntry) -> boo
         theme.async_apply(hass, entry.runtime_data.settings)
 
     entry.async_on_unload(hass.bus.async_listen(EVENT_THEMES_UPDATED, themes_reloaded))
+
+    async def started(_hass: HomeAssistant) -> None:
+        await async_review_settings(hass, entry)
+
+    entry.async_on_unload(async_at_started(hass, started))
     return True
+
+
+def _last_valid(hass: HomeAssistant) -> Store[dict[str, Any]]:
+    """The last valid settings, for a start with a mistake in the file."""
+    return Store(hass, 1, f"{DOMAIN}.settings")
+
+
+async def async_review_settings(hass: HomeAssistant, entry: DomovConfigEntry) -> None:
+    """Report what is written correctly but does not exist or fit."""
+    settings = entry.runtime_data.settings
+    found = async_review(hass, settings) + await async_review_users(hass, settings)
+    entry.runtime_data.suspicious = bool(found)
+    if not found:
+        ir.async_delete_issue(hass, DOMAIN, ISSUE_SUSPICIOUS)
+        return
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        ISSUE_SUSPICIOUS,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=ISSUE_SUSPICIOUS,
+        translation_placeholders={"file": SETTINGS_FILE, "found": "\n".join(f"- {item}" for item in found[:20])},
+    )
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: DomovConfigEntry) -> bool:
     """Unload the integration."""
     theme.async_remove(hass)
     ir.async_delete_issue(hass, DOMAIN, ISSUE_INVALID)
+    ir.async_delete_issue(hass, DOMAIN, ISSUE_SUSPICIOUS)
     return True
 
 
@@ -145,6 +183,11 @@ async def async_load_settings(hass: HomeAssistant, entry: DomovConfigEntry, forc
     ir.async_delete_issue(hass, DOMAIN, ISSUE_INVALID)
     theme.async_apply(hass, settings)
     async_dispatcher_send(hass, SIGNAL_UPDATED)
+    store = _last_valid(hass)
+    if await store.async_load() != settings:
+        await store.async_save(settings)
+    if hass.is_running:
+        await async_review_settings(hass, entry)
 
 
 async def async_save_settings(hass: HomeAssistant, entry: DomovConfigEntry, text: str) -> None:

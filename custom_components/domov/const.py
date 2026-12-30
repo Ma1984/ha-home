@@ -8,4 +8,5 @@ STATIC_URL = "/domov_static"
 TILE_FILE = "domov-tile.js"
 SIGNAL_UPDATED = "domov_settings_updated"
 ISSUE_INVALID = "invalid_settings"
+ISSUE_SUSPICIOUS = "suspicious_settings"
 WATCH_SECONDS = 15
