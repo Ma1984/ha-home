@@ -204,6 +204,7 @@ LIMITS = {
     "warm_above": number(10, 45),
     "dry_below": number(0, 100),
     "humid_above": number(0, 100),
+    "corner_humid_above": number(0, 100),
     "idle_power": number(0, 5000),
     "idle_seconds": number(0, 3600),
     "voc_level": number(1, 5, whole=True),
@@ -227,6 +228,7 @@ ROOM = section(
         "air_purifier": entity("fan", "switch"),
         "activity": entity("sensor", "input_text"),
         "today": text,
+        "steam": yes_no,
         "opening": section({"entity": entity("binary_sensor", "input_boolean"), "memory": matching(SLUG, "není začátek názvu pomocníků, správně je třeba loznice_okno"), "door": yes_no, **WARNING_TEXT}, "entity"),
         "dehumidifier": section(
             {
@@ -269,6 +271,14 @@ def limits(value: Any) -> dict[str, Any]:
     return result
 
 
+def comfort_limits(value: Any) -> list[Any]:
+    """Too cold below, cold below, warm above, too warm above."""
+    result = list_of(number(-20, 50))(value)
+    if len(result) != 4 or result != sorted(result):
+        raise vol.Invalid("čekám čtyři teploty od nejnižší: [moc chladno pod, chladno pod, teplo nad, moc teplo nad]")
+    return result
+
+
 def activity_colors(value: Any) -> list[Any]:
     """Colour rules for the text about what is going on in a room; a plain colour at the end is the default."""
     rule = section({"state": _words, "not": _words, "starts": _words, "contains": _words, "color": one_of(*COLORS)}, "color")
@@ -302,8 +312,9 @@ SETTINGS = section(
             }
         ),
         "limits": limits,
+        "comfort": section({"heating": comfort_limits, "rest": comfort_limits}, "heating"),
         "access": section({"users": list_of(matching(USER, "není ID uživatele. Je to 32 znaků z Nastavení → Osoby → Uživatelé")), "message": text}),
-        "sources": section({"temperatures_today": entity("sensor"), "outdoor_air": entity("sensor"), "camera_visits": entity("sensor")}),
+        "sources": section({"temperatures_today": entity("sensor"), "outdoor_air": entity("sensor"), "camera_visits": entity("sensor"), "weather": entity("weather"), "heating_season": entity("input_boolean", "binary_sensor", "switch")}),
         "rooms": table(matching(SLUG, "nemůže být klíč pokoje, smí mít jen malá písmena bez diakritiky, číslice a podtržítka"), room),
         "network": section(
             {

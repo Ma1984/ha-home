@@ -15,10 +15,10 @@ from homeassistant.components import websocket_api
 from homeassistant.components.frontend import add_extra_js_url, remove_extra_js_url
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EVENT_THEMES_UPDATED
+from homeassistant.const import EVENT_THEMES_UPDATED, Platform
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import config_validation as cv, issue_registry as ir
+from homeassistant.helpers import config_validation as cv, entity_registry as er, issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.service import async_register_admin_service
@@ -27,13 +27,15 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
 from . import blueprints, theme
-from .const import DOMAIN, ISSUE_INVALID, ISSUE_SUSPICIOUS, SETTINGS_FILE, SIGNAL_UPDATED, STATIC_URL, TILE_FILE, WATCH_SECONDS
+from .const import DOMAIN, ISSUE_INVALID, ISSUE_SUSPICIOUS, SETTINGS_FILE, SIGNAL_SENSORS, SIGNAL_UPDATED, STATIC_URL, TILE_FILE, WATCH_SECONDS
 from .review import async_review, async_review_users
 from .settings import SettingsError, SettingsFile
 
 _LOGGER = logging.getLogger(__name__)
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 FRONTEND_DIR = Path(__file__).parent / "frontend"
+PLATFORMS = [Platform.SENSOR]
+ROOM_SENSORS = ("mold_risk", "humidity_trend", "temperature_status")
 
 
 @dataclass
@@ -123,6 +125,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: DomovConfigEntry) -> boo
         await async_review_settings(hass, entry)
 
     entry.async_on_unload(async_at_started(hass, started))
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
 
@@ -152,6 +155,8 @@ async def async_review_settings(hass: HomeAssistant, entry: DomovConfigEntry) ->
 
 async def async_unload_entry(hass: HomeAssistant, entry: DomovConfigEntry) -> bool:
     """Unload the integration."""
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        return False
     theme.async_remove(hass)
     ir.async_delete_issue(hass, DOMAIN, ISSUE_INVALID)
     ir.async_delete_issue(hass, DOMAIN, ISSUE_SUSPICIOUS)
@@ -196,6 +201,24 @@ async def async_save_settings(hass: HomeAssistant, entry: DomovConfigEntry, text
     await async_load_settings(hass, entry, force=True)
 
 
+@callback
+def with_own_sensors(hass: HomeAssistant, settings: dict[str, Any]) -> dict[str, Any]:
+    """Settings for the cards: where the user names no sensor, the one calculated here is used."""
+    registry = er.async_get(hass)
+
+    def own(unique_id: str) -> str | None:
+        return registry.async_get_entity_id("sensor", DOMAIN, unique_id)
+
+    rooms = {}
+    for key, room in (settings.get("rooms") or {}).items():
+        extra = {name: entity_id for name in ROOM_SENSORS if name not in room and (entity_id := own(f"{key}_{name}"))}
+        rooms[key] = {**extra, **room}
+    sources = settings.get("sources") or {}
+    if "temperatures_today" not in sources and (today := own("today")):
+        sources = {**sources, "temperatures_today": today}
+    return {**settings, "rooms": rooms, "sources": sources}
+
+
 @websocket_api.websocket_command({vol.Required("type"): "domov/settings"})
 @callback
 def websocket_settings(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
@@ -205,8 +228,15 @@ def websocket_settings(hass: HomeAssistant, connection: websocket_api.ActiveConn
     def send() -> None:
         entries: list[DomovConfigEntry] = hass.config_entries.async_loaded_entries(DOMAIN)
         settings = entries[0].runtime_data.settings if entries else {}
-        connection.send_event(msg["id"], {key: value for key, value in settings.items() if key != "theme"})
+        connection.send_event(msg["id"], {key: value for key, value in with_own_sensors(hass, settings).items() if key != "theme"})
 
-    connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, SIGNAL_UPDATED, send)
+    stop = [async_dispatcher_connect(hass, signal, send) for signal in (SIGNAL_UPDATED, SIGNAL_SENSORS)]
+
+    @callback
+    def unsubscribe() -> None:
+        for each in stop:
+            each()
+
+    connection.subscriptions[msg["id"]] = unsubscribe
     connection.send_result(msg["id"])
     send()

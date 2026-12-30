@@ -1,13 +1,14 @@
 # Domov
 
-> Karty fungují s obyčejnými entitami a oblastmi HA. Kdo má vlastní šablonové senzory (riziko plísně, denní rozsah teplot, návštěvy z Frigate…),
-> může je připojit navíc, viz [Senzory navíc](#senzory-navíc). Texty jsou jen česky.
+> Karty fungují s obyčejnými entitami a oblastmi HA. Vlhko, trend vlhkosti a denní rozsahy si doplněk počítá sám.
+> Kdo má vlastní senzory (co se v pokoji děje, návštěvy z Frigate…), může je připojit navíc, viz [Senzory navíc](#senzory-navíc). Texty jsou jen česky.
 
 Doplněk pro Home Assistant, který drží vzhled a nastavení domácích dashboardů na jednom místě. Obsahuje:
 
 - **8 karet** ve stejném vzhledu (pokoj, zařízení, tlačítko, přehrávač, síť…), každá má v editoru jen svoje pole,
 - **sekci „Domov – Pokoj“**, která složí karty pokoje sama a jde převést na běžnou,
 - **soubor `config/domov.yaml`** s hranicemi, velikostmi a doplňujícími údaji o pokojích, společný pro všechny dlaždice,
+- **výpočet klimatu pokojů** (vlhko a riziko plísně, trend, chladno a teplo, rozsahy dne) podle hranic ze stejného souboru,
 - **motiv Domov** (světlý i tmavý), který jde upravit ve stejném souboru,
 - **blueprint** „Domov – upozornění na stav“ pro zprávy, které se liší jen parametry.
 
@@ -22,7 +23,7 @@ Doplněk pro Home Assistant, který drží vzhled a nastavení domácích dashbo
 |---|---|
 | velikost písma, sílu barev, výšku pruhu | `tiles:` v `domov.yaml` |
 | čidlo, které jsem vyměnil | `rooms:` v `domov.yaml`, nebo oblast v HA |
-| od kdy se upozorňuje | `limits:` v `domov.yaml` |
+| od kdy se upozorňuje | `limits:` a `comfort:` v `domov.yaml` |
 | barvy a zaoblení celého dashboardu | `theme:` v `domov.yaml` |
 | kdo smí na zamčená tlačítka | `access:` v `domov.yaml` |
 | jednu dlaždici nebo stránku | v dashboardu, tužkou a „+“ |
@@ -60,18 +61,49 @@ Bez `area` platí jen to, co je u pokoje napsané: `name` (povinné), `icon`, `t
 Dokud je sekce automatická, mění se sama podle oblasti a `domov.yaml`. Po převodu zůstanou karty, jak jsou, čidla si ale berou odtamtud dál, takže po výměně
 čidla stačí opravit jedno místo.
 
+### Klima pokojů
+
+Pro každý pokoj s čidlem vlhkosti nebo teploty z `domov.yaml` vytvoří doplněk senzory. Dlaždice si je berou samy, nic se nikam nezapisuje.
+
+| Senzor | Co říká |
+|---|---|
+| `sensor.domov_<pokoj>_vlhko` | V pořádku · Zvýšená · Vysoká – vyvětrej · Vysoká – zapni odvlhčovač |
+| `sensor.domov_<pokoj>_trend_vlhkosti` | jak rychle vlhkost stoupá nebo klesá |
+| `sensor.domov_<pokoj>_teplota_stav` | 0 v pořádku, ±1 mírně, ±2 moc chladno nebo teplo; jen když je v souboru `comfort` |
+| `sensor.domov_dnes` | v atributech rozsah teploty a vlhkosti dne a změna teploty za hodinu pro všechny pokoje |
+
+```yaml
+limits:
+  humid_above: 70          # % v pokoji, od kdy je moc vlhko; konec upozornění je o 3 % níž
+  corner_humid_above: 90   # % v nejchladnějším rohu, od kdy hrozí plíseň
+comfort:                   # °C: moc chladno pod, chladno pod, teplo nad, moc teplo nad
+  heating: [18, 19.5, 23, 24.5]
+  rest: [17, 19, 25, 27]   # mimo topnou sezónu, nepovinné
+sources:
+  weather: weather.domov                        # venkovní teplota a vlhkost
+  heating_season: input_boolean.topna_sezona    # bez něj platí pořád heating
+rooms:
+  koupelna:
+    area: koupelna
+    steam: true                    # sprcha a vaření: počítá se nejnižší vlhkost za poslední hodinu
+    limits: { humid_above: 100 }   # hranice jde změnit pro jeden pokoj, tady rozhoduje jen roh
+```
+
+Vlhkost v rohu je odhad: roh obvodové zdi má teplotu venku + 70 % rozdílu dovnitř. „Vyvětrej“ se píše, jen když je venku aspoň o 1 g/m³ vody méně než
+v pokoji, jinak „zapni odvlhčovač“. Bez `weather` rozhoduje jen vlhkost v pokoji. Vzorce jsou v `custom_components/domov/climate_math.py`.
+
 ### Senzory navíc
 
-Nic z toho není potřeba. Kdo takové senzory má, dostane přesnější upozornění:
+Nic z toho není potřeba. Senzor zapsaný tady má přednost před tím, co si doplněk počítá sám:
 
 | Kam | Položka | Co má senzor vracet | Bez něj |
 |---|---|---|---|
 | pokoj | `activity` | krátký text, co se v pokoji děje | složí se z okna, světel a odvlhčovače |
-| pokoj | `temperature_status` | 0 v pořádku, ±1 mírně, ±2 moc chladno nebo teplo | hranice `cold_below` a `warm_above` |
-| pokoj | `mold_risk` | text začínající „Vysoká“, případně se slovem „vyvětrej“ | hranice `humid_above` |
-| pokoj | `humidity_trend` | „Stoupá…“, „Klesá…“ nebo „Beze změny“ | nic |
+| pokoj | `temperature_status` | 0 v pořádku, ±1 mírně, ±2 moc chladno nebo teplo | senzor doplňku podle `comfort`, jinak hranice `cold_below` a `warm_above` |
+| pokoj | `mold_risk` | text začínající „Vysoká“, případně se slovem „vyvětrej“ | senzor doplňku |
+| pokoj | `humidity_trend` | „Stoupá…“, „Klesá…“ nebo „Beze změny“ | senzor doplňku |
 | okno | `opening: memory` | začátek názvu pomocníků `input_datetime.…_otevreno` a `…_zavreno` | jen otevřené/zavřené |
-| `sources` | `temperatures_today` | atributy `<pokoj>`, `<pokoj>_vlhkost` s rozsahem dne, `<pokoj>_zmena` °C/h | nic |
+| `sources` | `temperatures_today` | atributy `<pokoj>`, `<pokoj>_vlhkost` s rozsahem dne, `<pokoj>_zmena` °C/h | senzor doplňku |
 | `sources` | `outdoor_air` | atributy `color`, `icon_num` | slovo o počasí |
 | `sources` | `camera_visits` | atribut `navstevy`: seznam `id`, `od`, `do` z Frigate | obrázek entity |
 
