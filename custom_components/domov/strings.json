@@ -1,0 +1,49 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Domov",
+        "description": "Adds uniform tiles, the Domov theme and the settings file domov.yaml."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "The integration is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "domov.yaml",
+        "description": "Editing domov.yaml. The previous version is kept as domov.yaml.bak.",
+        "data": {
+          "text": "File content"
+        }
+      }
+    },
+    "error": {
+      "invalid_settings": "Not saved. {error}"
+    }
+  },
+  "issues": {
+    "invalid_settings": {
+      "title": "There is an error in {file}",
+      "description": "The last valid version stays in use.\n\n{error}\n\nFix the file in Settings → Devices & services → Domov → Configure, or directly in config/{file}."
+    }
+  },
+  "services": {
+    "reload": {
+      "name": "Reload domov.yaml",
+      "description": "Reads the file now; otherwise changes are picked up within 15 seconds."
+    },
+    "save_settings": {
+      "name": "Save domov.yaml",
+      "description": "Validates the text and saves it. The previous version is kept in domov.yaml.bak.",
+      "fields": {
+        "text": {
+          "name": "Content",
+          "description": "The whole new content of the file."
+        }
+      }
+    }
+  }
+}

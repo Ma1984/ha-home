@@ -1,0 +1,49 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Domov",
+        "description": "Přidá jednotné dlaždice, motiv Domov a soubor domov.yaml s nastavením."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Doplněk už je nastavený."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "domov.yaml",
+        "description": "Úprava souboru domov.yaml. Předchozí verze se uloží jako domov.yaml.bak.",
+        "data": {
+          "text": "Obsah souboru"
+        }
+      }
+    },
+    "error": {
+      "invalid_settings": "Neuloženo. {error}"
+    }
+  },
+  "issues": {
+    "invalid_settings": {
+      "title": "V souboru {file} je chyba",
+      "description": "Platí dál poslední správná verze.\n\n{error}\n\nOprav soubor v Nastavení → Zařízení a služby → Domov → Nastavit, nebo přímo v config/{file}."
+    }
+  },
+  "services": {
+    "reload": {
+      "name": "Načíst domov.yaml",
+      "description": "Načte soubor hned, jinak se změny projeví do čtvrt minuty."
+    },
+    "save_settings": {
+      "name": "Uložit domov.yaml",
+      "description": "Zkontroluje text a uloží ho. Předchozí verzi nechá v domov.yaml.bak.",
+      "fields": {
+        "text": {
+          "name": "Obsah",
+          "description": "Celý nový obsah souboru."
+        }
+      }
+    }
+  }
+}

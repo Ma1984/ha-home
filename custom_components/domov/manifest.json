@@ -1,0 +1,14 @@
+{
+  "domain": "domov",
+  "name": "Domov",
+  "after_dependencies": ["lovelace"],
+  "codeowners": ["@Ma1984"],
+  "config_flow": true,
+  "dependencies": ["frontend", "http", "websocket_api"],
+  "documentation": "https://github.com/Ma1984/ha-home",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/Ma1984/ha-home/issues",
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

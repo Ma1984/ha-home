@@ -1,0 +1,1170 @@
+/**
+ * domov-tile – one tile for the whole house.
+ *
+ * Everything shared (rooms, sizes, thresholds, allowed users) comes from /config/domov.yaml through the "domov/settings"
+ * websocket subscription. A tile in a dashboard only says what is specific to it.
+ *
+ *   type: custom:domov-tile
+ *   kind: temperature
+ *   room: bedroom
+ */
+
+const VERSION = '0.1.0';
+const BAD = ['unknown', 'unavailable', undefined, null, ''];
+const DAY = 86400000;
+const NBSP = '&nbsp;';
+const CACHE_KEY = 'domov-settings';
+
+// ---------------------------------------------------------------------------------------------------------------- settings
+
+const DEFAULTS = {
+  tiles: {
+    value_size: 26, unit_size: 18, name_size: 14, strip_size: 12, icon_size: 24, padding: 14, strip_height: 28,
+    neutral_strip: 6, warning_strip: 35, warning_background: 18, warning_colors: ['orange', 'red', 'amber'],
+  },
+  limits: { temperature_drop: 1, cold_below: 21.5, dry_below: 40, idle_power: 20, idle_seconds: 75, voc_level: 3, filter_low: 25 },
+  access: { users: [], message: 'Tohle může jen správce.' },
+  sources: {},
+  rooms: {},
+  network: {},
+  programs: {},
+};
+
+const merge = (base, extra) => {
+  const out = { ...base };
+  for (const [key, value] of Object.entries(extra || {})) {
+    const both = value && typeof value === 'object' && !Array.isArray(value) && out[key] && typeof out[key] === 'object' && !Array.isArray(out[key]);
+    out[key] = both ? merge(out[key], value) : value ?? out[key];
+  }
+  return out;
+};
+
+const store = {
+  data: merge(DEFAULTS, {}),
+  tiles: new Set(),
+  loaded: false,
+  connection: null,
+
+  init() {
+    try {
+      const cached = localStorage.getItem(CACHE_KEY);
+      if (cached) {
+        this.data = merge(DEFAULTS, JSON.parse(cached));
+        this.loaded = true;
+      }
+    } catch (_) { /* storage is only a convenience for the first paint */ }
+  },
+
+  connect(hass) {
+    if (this.connection === hass.connection) {
+      return;
+    }
+    this.connection = hass.connection;
+    hass.connection.subscribeMessage((settings) => {
+      this.data = merge(DEFAULTS, settings);
+      this.loaded = true;
+      try {
+        localStorage.setItem(CACHE_KEY, JSON.stringify(settings));
+      } catch (_) { /* see above */ }
+      this.tiles.forEach((tile) => tile.refresh(true));
+    }, { type: 'domov/settings' }).catch((err) => console.error('domov-tile: settings are not available', err));
+  },
+};
+store.init();
+setInterval(() => store.tiles.forEach((tile) => tile.refresh(true)), 60000);
+
+// ----------------------------------------------------------------------------------------------------------------- helpers
+
+const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const upperFirst = (text) => (text ? text[0].toUpperCase() + text.slice(1) : text);
+const number = (value, digits = 0, min = 0) => {
+  const n = value === null || value === '' ? NaN : Number(value);
+  return isNaN(n) ? '?' : n.toLocaleString('cs-CZ', { maximumFractionDigits: digits, minimumFractionDigits: min });
+};
+const clock = (date) => date.toLocaleTimeString('cs-CZ', { hour: 'numeric', minute: '2-digit' });
+const midnight = (date) => new Date(date).setHours(0, 0, 0, 0);
+const daysAgo = (date) => Math.round((midnight(new Date()) - midnight(date)) / DAY);
+const dayName = (date) => ({ 0: 'dnes', 1: 'včera', '-1': 'zítra' }[daysAgo(date)] || `${date.getDate()}.${date.getMonth() + 1}.`);
+const plural = (n, one, few, many) => `${n} ${n === 1 ? one : n < 5 ? few : many}`;
+const mix = (color, percent, base = 'transparent') => `color-mix(in srgb, var(--${color}-color) ${percent}%, ${base})`;
+const parseDate = (value) => new Date(typeof value === 'string' ? value.replace(' ', 'T') : value);
+
+/** Formats usable after "|" in a text: {sensor.x|1}, {sensor.x|when} … */
+const FORMATS = {
+  day: (v) => (isNaN(parseDate(v)) ? '?' : upperFirst(dayName(parseDate(v)))),
+  time: (v) => (isNaN(parseDate(v)) ? '?' : clock(parseDate(v))),
+  when: (v) => (isNaN(parseDate(v)) ? '?' : `${upperFirst(dayName(parseDate(v)))} ${clock(parseDate(v))}`),
+  date: (v) => (isNaN(parseDate(v)) ? '?' : `${parseDate(v).getDate()}.${parseDate(v).getMonth() + 1}. ${clock(parseDate(v))}`),
+  ago: (v) => {
+    const d = daysAgo(parseDate(v));
+    return isNaN(d) ? '?' : d <= 0 ? 'Dnes' : d === 1 ? 'Včera' : `Před ${d} dny`;
+  },
+  uptime: (v) => {
+    const hours = (Date.now() - parseDate(v)) / 36e5;
+    return isNaN(hours) ? '?' : hours < 48 ? `${Math.floor(hours)} h` : `${Math.floor(hours / 24)} ${Math.floor(hours / 24) < 5 ? 'dny' : 'dní'}`;
+  },
+  first: (v) => (BAD.includes(v) ? '?' : upperFirst(String(v))),
+  lower: (v) => (BAD.includes(v) ? '?' : String(v).toLowerCase()),
+};
+
+/** Gives access to states and remembers which entities a tile reads, so that it repaints only when one of them changes. */
+class Reader {
+  constructor() {
+    this.used = new Map();
+    this.all = false;
+    this.states = new Proxy({}, {
+      get: (_, id) => this.get(id),
+      has: (_, id) => id in this.hass.states,
+      ownKeys: () => {
+        this.all = true;
+        return Reflect.ownKeys(this.hass.states);
+      },
+      getOwnPropertyDescriptor: (_, id) => (id in this.hass.states ? { value: this.hass.states[id], enumerable: true, configurable: true } : undefined),
+    });
+  }
+
+  get(id) {
+    if (typeof id !== 'string') {
+      return undefined;
+    }
+    const state = this.hass.states[id];
+    this.used.set(id, state);
+    return state;
+  }
+
+  state(id) { return this.get(id)?.state; }
+
+  is(id, value) { return this.state(id) === value; }
+
+  num(id) {
+    const value = this.state(id);
+    return BAD.includes(value) ? NaN : Number(value);
+  }
+
+  attr(id, name) { return this.get(id)?.attributes?.[name]; }
+
+  changed(hass) {
+    if (this.all && this.hass.states !== hass.states) {
+      return true;
+    }
+    for (const [id, state] of this.used) {
+      if (hass.states[id] !== state) {
+        return true;
+      }
+    }
+    return false;
+  }
+}
+
+/** Evaluates everything a tile can have in its configuration: texts with {placeholders}, maps by state, colour rules, JS. */
+class Evaluator {
+  constructor(config, reader, element) {
+    this.config = config;
+    this.reader = reader;
+    this.element = element;
+  }
+
+  get entity() { return this.reader.get(this.config.entity); }
+
+  js(code, extra = {}) {
+    if (!Evaluator.cache.has(code)) {
+      Evaluator.cache.set(code, new Function('entity', 'states', 'hass', 'variables', code.replace(/^\s*\[\[\[/, '').replace(/\]\]\]\s*$/, '')));
+    }
+    try {
+      return Evaluator.cache.get(code).call(this.element, this.entity, this.reader.states, this.reader.hass, extra);
+    } catch (err) {
+      console.warn('domov-tile: error in template', this.config.name || this.config.entity, err);
+      return undefined;
+    }
+  }
+
+  isJs(value) { return typeof value === 'string' && value.trimStart().startsWith('[[['); }
+
+  /** "sensor.x" → state, "sensor.x.attribute" → attribute, "" → state of the tile entity, ".attribute" → its attribute. */
+  raw(path) {
+    if (path === '') {
+      return this.reader.state(this.config.entity);
+    }
+    if (path.startsWith('.')) {
+      return this.nested(this.config.entity, path.slice(1).split('.'));
+    }
+    const [domain, id, ...attribute] = path.split('.');
+    return attribute.length ? this.nested(`${domain}.${id}`, attribute) : this.reader.state(`${domain}.${id}`);
+  }
+
+  nested(entity, path) {
+    return path.reduce((value, key) => value?.[key], this.reader.get(entity)?.attributes);
+  }
+
+  placeholder(token) {
+    const [path, format, scale] = token.split('|').map((part) => part.trim());
+    const value = this.raw(path);
+    if (format === undefined) {
+      return BAD.includes(value) ? '?' : escapeHtml(value);
+    }
+    if (/^\d(\.\d)?$/.test(format)) {
+      const [max, min] = format.split('.').map(Number);
+      return BAD.includes(value) ? '?' : number(parseFloat(value) * (scale ? Number(scale) : 1), max, min || 0);
+    }
+    return FORMATS[format] ? escapeHtml(FORMATS[format](value)) : '?';
+  }
+
+  /** Text, map by state or [[[ JS ]]] → HTML. */
+  text(value, extra) {
+    if (value === undefined || value === null) {
+      return value;
+    }
+    if (typeof value === 'object') {
+      return this.text(this.pick(value), extra);
+    }
+    if (this.isJs(value)) {
+      return this.js(value, extra);
+    }
+    const fill = (text) => text.replace(/\{([^{}]*)\}/g, (_, token) => this.placeholder(token));
+    // A part in square brackets is left out when a value inside is not known.
+    return fill(String(value).replace(/\[([^[\]]*\{[^[\]]*)\]/g, (_, part) => (/\{([^{}]*)\}/g.test(part) && [...part.matchAll(/\{([^{}]*)\}/g)].some(([, token]) => this.placeholder(token) === '?') ? '' : part)));
+  }
+
+  pick(map) {
+    const state = String(this.reader.state(this.config.entity));
+    return map[state] ?? map.default ?? '?';
+  }
+
+  matches(rule) {
+    const value = rule.entity ? this.raw(rule.entity) : this.raw('');
+    if (rule.state !== undefined && ![].concat(rule.state).map(String).includes(String(value))) {
+      return false;
+    }
+    if (rule.not !== undefined && [].concat(rule.not).map(String).includes(String(value))) {
+      return false;
+    }
+    const n = BAD.includes(value) ? NaN : parseFloat(value);
+    if (rule.above !== undefined && !(n > rule.above)) {
+      return false;
+    }
+    if (rule.below !== undefined && !(n < rule.below)) {
+      return false;
+    }
+    if (rule.older_than_days !== undefined && !((Date.now() - parseDate(value)) / DAY > rule.older_than_days)) {
+      return false;
+    }
+    return true;
+  }
+
+  /** Colour name, map by state, list of rules or JS. In a list the first matching rule wins, a plain name at the end is the default. */
+  color(value, extra, fallback = 'grey') {
+    if (Array.isArray(value)) {
+      const rule = value.find((item) => typeof item === 'string' || this.matches(item));
+      // The default says that everything is fine, which is not known without a value.
+      const unknown = this.config.entity && BAD.includes(this.reader.state(this.config.entity));
+      return typeof rule === 'string' ? (unknown ? fallback : rule) : rule?.color ?? fallback;
+    }
+    if (value && typeof value === 'object') {
+      return value[String(this.reader.state(this.config.entity))] ?? value.default ?? 'grey';
+    }
+    return this.isJs(value) ? this.js(value, extra) : value;
+  }
+
+  /** Number, entity, { entity, max } or JS → percent. */
+  bar(value) {
+    if (value === undefined || value === null) {
+      return null;
+    }
+    if (typeof value === 'object') {
+      const max = typeof value.max === 'number' ? value.max : parseFloat(this.raw(value.max || ''));
+      return (100 * parseFloat(this.raw(value.entity || ''))) / max;
+    }
+    if (typeof value === 'number') {
+      return value;
+    }
+    return this.isJs(value) ? this.js(value) : parseFloat(this.raw(value === 'state' ? '' : value));
+  }
+
+  /** Resolves JS anywhere inside an action. */
+  action(action) {
+    if (Array.isArray(action)) {
+      return action.map((item) => this.action(item));
+    }
+    if (action && typeof action === 'object') {
+      return Object.fromEntries(Object.entries(action).map(([key, value]) => [key, this.action(value)]));
+    }
+    return this.isJs(action) ? this.js(action) : action;
+  }
+}
+Evaluator.cache = new Map();
+
+const perform = (service, target, data) => ({ action: 'perform-action', perform_action: service, ...(target ? { target: { entity_id: target } } : {}), ...(data ? { data } : {}) });
+const more = (entity) => ({ action: 'more-info', ...(entity ? { entity } : {}) });
+const go = (path) => ({ action: 'navigate', navigation_path: path });
+
+// ------------------------------------------------------------------------------------------------------------------- kinds
+//
+// A kind returns the parts of a tile it knows. Anything written in the dashboard has priority over it.
+
+const KINDS = {
+  /** General tile: name, icon, value, strip. */
+  tile: () => ({}),
+
+  light: ({ r, c }) => {
+    const light = r.get(c.entity);
+    const on = light?.state === 'on';
+    const brightness = light?.attributes.brightness;
+    const percent = on && brightness ? Math.max(1, Math.round(brightness / 2.55)) : null;
+    const words = { on: 'svítí', off: 'zhasnuto' };
+    const word = words[light?.state] || 'nedostupné';
+    const modes = light?.attributes.supported_color_modes || [];
+    const dimmable = c.entity.startsWith('light.') && modes.some((mode) => mode !== 'onoff');
+    return {
+      value: percent ? `${percent} %` : NBSP,
+      label: c.place ? `${c.place} · ${word}` : upperFirst(word),
+      color: on ? 'amber' : 'grey', tint: on, bar: percent,
+      icon_tap_action: { action: 'toggle' }, big_icon: true,
+      slider: on && dimmable && c.slider !== false ? { value: percent || 0, min: 1, max: 100, color: 'amber', set: (value) => ['light', 'turn_on', { brightness_pct: value }, { entity_id: c.entity }] } : null,
+    };
+  },
+
+  /** Window or door. "memory" is the prefix of the input_datetime helpers <memory>_otevreno and <memory>_zavreno. */
+  opening: ({ r, c, room }) => {
+    const spec = { ...room?.opening, ...c };
+    const state = r.state(spec.entity);
+    const open = state === 'on';
+    const door = spec.type_of === 'door' || room?.opening?.door;
+    let label = NBSP;
+    if (!['on', 'off'].includes(state)) {
+      label = 'Čidlo neodpovídá';
+    } else if (spec.memory) {
+      const from = parseDate(r.state(`input_datetime.${spec.memory}_otevreno`) || '');
+      const to = parseDate(r.state(`input_datetime.${spec.memory}_zavreno`) || '');
+      if (!isNaN(from)) {
+        const day = dayName(from);
+        const minutes = Math.max(1, Math.round((to - from) / 60000));
+        const length = minutes < 60 ? plural(minutes, 'minutu', 'minuty', 'minut')
+          : minutes < 2880 ? plural(Math.round(minutes / 60), 'hodinu', 'hodiny', 'hodin') : plural(Math.round(minutes / 1440), 'den', 'dny', 'dní');
+        label = open ? `Od ${daysAgo(from) ? `${day} ` : ''}${clock(from)}`
+          : to > from ? `${upperFirst(day)} otevřené ${length}` : `Naposledy ${day} ${clock(from)}`;
+      }
+    }
+    return {
+      entity: spec.entity, name: door ? 'Balkonové dveře' : 'Okno',
+      icon: door ? (open ? 'mdi:door-open' : 'mdi:door-closed') : open ? 'mdi:window-open-variant' : 'mdi:window-closed-variant',
+      value: BAD.includes(state) ? 'Nedostupné' : open ? 'Otevřené' : 'Zavřené',
+      label, color: open ? 'orange' : 'green', big_icon: true, icon_tap_action: more(),
+    };
+  },
+
+  temperature: ({ r, s, room, key }) => {
+    const today = r.get(s.sources.temperatures_today)?.attributes || {};
+    const change = Number(today[`${room.today || key}_zmena`]);
+    const level = Math.abs(parseInt(r.state(room.temperature_status), 10));
+    const t = parseFloat(r.state(room.temperature));
+    const range = today[room.today || key];
+    const dropping = change <= -s.limits.temperature_drop;
+    return {
+      entity: room.temperature, name: 'Teplota', icon: 'mdi:thermometer',
+      value: isNaN(t) ? '?' : t.toFixed(1).replace('.', ','), unit: isNaN(t) ? '' : '°C',
+      color: level > 1 ? 'red' : level === 1 || dropping ? 'orange' : 'grey',
+      label: dropping ? `Rychle klesá: −${Math.abs(change).toFixed(1).replace('.', ',')} °C/h`
+        : level > 0 ? `${level > 1 ? 'Moc' : 'Mírně'} ${t < s.limits.cold_below ? 'chladno' : 'teplo'}` : range ? `Dnes ${range} °C` : NBSP,
+    };
+  },
+
+  humidity: ({ r, s, room, key }) => {
+    const risk = r.state(room.mold_risk) || '';
+    const open = room.opening ? r.is(room.opening.entity, 'on') : false;
+    const bad = risk.startsWith('Vysoká') && !(open && risk.includes('vyvětrej'));
+    const h = parseFloat(r.state(room.humidity));
+    const trend = r.state(room.humidity_trend) || 'Beze';
+    const range = r.attr(s.sources.temperatures_today, `${room.today || key}_vlhkost`);
+    return {
+      entity: room.humidity, name: 'Vlhkost', icon: 'mdi:water-percent',
+      value: isNaN(h) ? '?' : `${Math.round(h)} %`, color: bad ? 'orange' : 'grey',
+      label: bad ? `${risk.includes('vyvětrej') ? 'Vyvětrej' : 'Odvlhči'}: vlhko` : open ? 'Větrá se' : h < s.limits.dry_below ? 'Suchý vzduch'
+        : !/^(Beze|un)/.test(trend) ? escapeHtml(trend.replace('-', '−')) : range ? `Dnes ${range} %` : NBSP,
+    };
+  },
+
+  /** Temperature and humidity of a room together with a warning. */
+  climate: ({ r, s, room, key }) => {
+    const t = parseFloat(r.state(room.temperature));
+    const h = parseFloat(r.state(room.humidity));
+    const trend = (r.state(room.humidity_trend) || '').toLowerCase();
+    const arrow = trend.includes('stoupá') ? '↗' : trend.includes('klesá') ? '↘' : '';
+    const risk = r.state(room.mold_risk) || '';
+    const wet = risk.startsWith('Vysoká');
+    const airing = wet && risk.includes('vyvětrej');
+    const voc = room.air_quality ? r.get(room.air_quality)?.attributes || {} : {};
+    const vocLevel = Number((voc.icon || '').replace(/[^0-9]/g, ''));
+    const stale = room.air_quality && vocLevel >= s.limits.voc_level;
+    const dust = room.dust && ['moderate', 'poor'].includes(r.state(room.dust));
+    let warning = '';
+    if (room.opening && r.is(room.opening.entity, 'on')) {
+      warning = room.opening.door ? 'Balkon otevřený' : 'Okno otevřené';
+    } else if (airing) {
+      warning = `Vyvětrej: vlhko${stale ? ' + VOC' : dust ? ' + prach' : ''}`;
+    } else if (stale) {
+      warning = 'Vyvětrej: VOC';
+    } else if (wet) {
+      warning = room.air_quality ? 'Vlhko' : !room.opening && !risk.includes('odvlhčovač') ? 'Vyvětrej: vlhko' : 'Odvlhči: vlhko';
+    } else if (dust) {
+      warning = r.is(room.air_purifier, 'on') ? 'Prach, čistička běží' : 'Zapni čističku: prach';
+    }
+    const range = r.attr(s.sources.temperatures_today, room.today || key);
+    const badge = room.air_quality ? { number: vocLevel, color: voc.color || 'grey' } : room.dust ? airBadge(r.state(room.dust)) : null;
+    return {
+      entity: room.temperature, name: room.name, icon: room.icon, plain_icon: true,
+      value: isNaN(t) ? '?' : t.toFixed(1).replace('.', ','), unit: '°C', side: `${arrow ? `<small>${arrow}</small>` : ''}${isNaN(h) ? '?' : `${Math.round(h)} %`}`,
+      label: warning || (range ? `Dnes ${range} °C` : NBSP), color: warning ? 'orange' : 'grey', badge: badge?.number ? badge : null,
+      tap_action: room.climate_page ? go(room.climate_page) : more(),
+    };
+  },
+
+  /** Room on the first page: what is going on there, tap opens its page. */
+  room: ({ r, room }) => {
+    const activity = r.state(room.activity);
+    const text = (activity || '').toLowerCase();
+    const color = activity?.includes('ÚNIK VODY') ? 'red' : BAD.includes(activity) || activity === 'Nic neběží' ? 'grey' : text.includes('otevřen') ? 'orange'
+      : /svít|světl|lamp/.test(text) ? 'amber' : 'blue';
+    return { layout: 'row', entity: room.activity, name: room.name, icon: room.icon, label: BAD.includes(activity) ? '?' : escapeHtml(activity), color, any_color: true, never_tint: true,
+      tap_action: room.page ? go(room.page) : more() };
+  },
+
+  weather: ({ r, s, c }) => {
+    const weather = r.get(c.entity);
+    const air = r.get(c.air_quality || s.sources.outdoor_air)?.attributes || {};
+    const warn = !!air.color && !['green', 'light-green'].includes(air.color);
+    const icons = { partlycloudy: 'weather-partly-cloudy', 'clear-night': 'weather-night', exceptional: 'alert-circle-outline' };
+    const { temperature: t, humidity: h } = weather?.attributes || {};
+    const level = Number((air.icon_num || '').replace(/[^0-9]/g, ''));
+    return {
+      name: 'Venku', icon: `mdi:${icons[weather?.state] || `weather-${weather?.state}`}`, value: t == null ? '?' : Math.round(t), unit: '°C',
+      side: h == null ? '' : `${Math.round(h)} %`, label: !air.color ? 'Bez údajů' : warn ? 'Znečištěný vzduch' : 'Čistý vzduch',
+      color: warn ? 'orange' : 'grey', badge: level ? { number: level, color: air.color } : null,
+      icon_color: { sunny: 'amber', partlycloudy: 'amber', 'clear-night': 'indigo', cloudy: 'blue-grey', fog: 'blue-grey' }[weather?.state] || 'blue', plain_icon: true,
+    };
+  },
+
+  /** Socket with a timer (dehumidifier, laundry drying). */
+  timer_switch: ({ r, s, c, room }) => {
+    const d = { ...room?.dehumidifier, ...c };
+    const id = d.entity;
+    const device = r.get(id);
+    const on = device?.state === 'on';
+    const timer = r.get(d.timer);
+    const power = r.get(d.power);
+    const old = (state) => Date.now() - new Date(state.last_changed) > s.limits.idle_seconds * 1000;
+    const end = on && timer?.state === 'active' && timer.attributes.finishes_at ? new Date(timer.attributes.finishes_at) : null;
+    const idle = on && power && Number(power.state) < s.limits.idle_power && old(device) && old(power);
+    let value = 'Offline';
+    if (device?.state === 'off') {
+      value = 'Vypnutý';
+    } else if (idle) {
+      value = r.is(d.connected, 'on') && d.empty_water !== false ? 'Vylij vodu' : 'Neběží';
+    } else if (on && !end) {
+      value = 'Zapnutý';
+    } else if (on) {
+      const left = Math.max(0, Math.round((end - Date.now()) / 1000));
+      const two = (n) => String(n).padStart(2, '0');
+      value = `${left >= 3600 ? `${Math.floor(left / 3600)}:${two(Math.floor((left % 3600) / 60))}` : Math.floor(left / 60)}:${two(left % 60)}`;
+    }
+    let label = NBSP;
+    if (on) {
+      label = idle ? (r.is(d.connected, 'off') ? 'Zapnutý, ale nebere proud' : 'Zapnutý, ale neběží') : end ? `Běží do ${clock(end)}` : 'Běží bez časovače';
+    } else {
+      const last = r.attr(d.automation, 'last_triggered');
+      if (last) {
+        label = `Naposledy ${dayName(new Date(last))} do ${clock(new Date(last))}`;
+      }
+    }
+    const [hours, minutes, seconds] = String(timer?.attributes.duration || '0:0:0').split(':').map(Number);
+    return {
+      entity: id, name: 'Odvlhčovač', icon: null, value, label, color: idle ? 'orange' : on ? 'blue' : 'grey', tint: on && !idle, accent: ['orange', 'red', 'blue'],
+      bar: end && !idle ? (100 * (end - Date.now())) / ((hours * 3600 + minutes * 60 + seconds) * 1000) : null, refresh: on ? 1 : 0,
+      tap_action: { action: 'none' },
+      controls: [
+        ...(d.minutes || [60, 120]).map((m) => ({ name: `${m} min`, wide: true, active: !!end && hours * 60 + minutes === m, tap_action: perform('timer.start', d.timer, { duration: `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}:00` }) })),
+        { icon: 'mdi:power', active: on, tap_action: perform('switch.toggle', id) },
+      ],
+    };
+  },
+
+  dryer: ({ r, s, c }) => {
+    const device = r.get(c.entity);
+    const state = device?.state;
+    const phase = r.state(c.phase);
+    const planned = new Date(r.state(c.end));
+    const end = planned > Date.now() ? planned : new Date(NaN);
+    const start = new Date(device?.last_changed);
+    const running = state === 'running' && phase !== 'anticrease';
+    const done = state === 'end_of_cycle' || (state === 'running' && phase === 'anticrease');
+    const last = parseDate(r.state(c.last) || '');
+    const day = isNaN(last) ? '' : { 0: '', 1: 'včera ' }[daysAgo(last)] ?? `${last.getDate()}.${last.getMonth() + 1}. `;
+    const program = s.programs[r.state(c.program)];
+    let value = { paused: 'Pozastaveno', delayed_start: 'Odložený start', ready_to_start: 'Připravena', idle: 'Nečinná', off: 'Vypnutá', alarm: 'Porucha' }[state] || 'Nedostupné';
+    if (done) {
+      value = 'Hotovo';
+    } else if (running) {
+      const minutes = Math.max(0, Math.round((end - Date.now()) / 60000));
+      value = isNaN(minutes) ? 'Běží' : `${minutes >= 60 ? `${Math.floor(minutes / 60)} h ` : ''}${minutes % 60} min`;
+    }
+    return {
+      name: running ? `${{ dry: 'Suší se', cool: 'Chladí se' }[phase] || 'Běží'}${program ? ` · ${program}` : ''}` : 'Sušička', icon: 'mdi:tumble-dryer', value,
+      label: running ? `Od ${clock(start)}` : isNaN(last) ? NBSP : done ? `Prádlo čeká od ${day}${clock(last)}` : `Naposledy ${day || 'dnes '}${clock(last)}`,
+      label_right: running && !isNaN(end) ? `Konec ${clock(end)}` : '',
+      color: running ? 'blue' : done || state === 'paused' ? 'orange' : state === 'alarm' ? 'red' : 'grey', tint: running, accent: ['orange', 'red', 'blue'],
+      bar: running && end > start ? (100 * (Date.now() - start)) / (end - start) : null, refresh: 30,
+    };
+  },
+
+  /** Water sensor; "automation" remembers the last alarm. */
+  leak: ({ r, c }) => {
+    const state = r.state(c.entity);
+    const wet = state === 'on';
+    const last = r.attr(c.automation, 'last_triggered');
+    let label = 'Vodu zatím nehlásil';
+    if (!['on', 'off'].includes(state)) {
+      label = 'Senzor neodpovídá';
+    } else if (last) {
+      const d = new Date(last);
+      label = `${wet ? 'Od' : 'Naposledy'} ${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear() === new Date().getFullYear() ? ` ${clock(d)}` : d.getFullYear()}`;
+    }
+    return { name: 'Únik vody', icon: 'mdi:water-alert', value: BAD.includes(state) ? 'Nedostupné' : wet ? 'TEČE VODA' : 'Sucho', label, color: wet ? 'red' : 'blue', big_icon: true, icon_tap_action: more() };
+  },
+
+  /** On/off switch of a house mode, label explains what it does. */
+  mode: ({ r, c }) => {
+    const on = r.is(c.entity, 'on');
+    return { value: on ? 'Zapnuto' : 'Vypnuto', round_icon: true, active: on, tap_action: { action: 'toggle' } };
+  },
+
+  /** Low tile with an icon and a name that does something. */
+  action: () => ({ layout: 'row' }),
+
+  /** The same with a grey circle, a confirmation and a lock; "restricted" lets only the admin and access.users use it. */
+  service: ({ r, c, el }) => {
+    const on = c.entity.startsWith('switch.') && r.is(c.entity, 'on');
+    return {
+      layout: 'row', circle: on ? 'orange' : 'grey', restricted: true, lock: true,
+      tap_action: { ...(c.entity.startsWith('switch.') ? { action: 'toggle' } : perform('button.press', c.entity)), ...(c.confirm ? { confirmation: { text: c.confirm } } : {}) },
+    };
+  },
+
+  person: ({ r, s, c }) => ({
+    layout: 'people',
+    people: (c.people || []).map((p) => ({ entity: p.entity, name: p.name, picture: r.attr(p.entity, 'entity_picture'), home: r.is(p.entity, 'home'),
+      place: (r.state(p.place) || '?').replace(new RegExp(c.shorten || '^$'), '$1') || '?' })),
+  }),
+
+  /** Visit seen by the camera; "index" 0 is the latest one. */
+  visit: ({ r, s, c }) => {
+    const visit = (r.attr(c.source || s.sources.camera_visits, 'navstevy') || [])[c.index || 0];
+    if (!visit) {
+      return { layout: 'photo', label: 'Zatím nikdo' };
+    }
+    const [from, to] = [new Date(visit.od * 1000), new Date(visit.do * 1000)];
+    return { layout: 'photo', image: `/api/frigate/notifications/${visit.id}/snapshot.jpg?bbox=0`,
+      label: `${upperFirst(dayName(from))} ${clock(from)}${clock(from) === clock(to) ? '' : ` – ${clock(to)}`}` };
+  },
+
+  ink: ({ r, c }) => ({
+    name: 'Tiskárna – inkoust', icon: 'mdi:printer', plain_icon: true, layout: 'ink',
+    ink: (c.colors || []).map((color) => ({ ...color, value: r.num(color.entity) })),
+  }),
+
+  /** One device from the router ("…_uzel" sensor of AsusRouter). */
+  network_device: ({ r, s, c, el }) => {
+    const network = s.network;
+    const node = r.get(c.entity);
+    const base = c.entity.replace(/_uzel$/, '');
+    const connection = r.state(`${base}_pripojeni`) || '';
+    const signal = parseFloat(r.state(`${base}_signal`));
+    const tracker = trackerOf(r.hass, c.entity);
+    const info = tracker ? r.get(tracker)?.attributes || {} : {};
+    const unnamed = !!info.ip && (r.state(network.unnamed) || '').includes(`(${info.ip})`);
+    let name = (node?.attributes.friendly_name || c.entity).replace(/ Uzel$/, '');
+    for (const [pattern, replacement] of network.rename || []) {
+      name = name.replace(new RegExp(pattern, 'i'), replacement);
+    }
+    const original = (node?.attributes.friendly_name || '').toLowerCase();
+    const icon = (network.icons || []).find(([pattern]) => new RegExp(pattern).test(original));
+    const wifi = connection === 'wired' ? 'Kabel' : { wireless_2g: '2,4 GHz', wireless_5g: '5 GHz', wireless_6g: '6 GHz' }[connection.slice(0, 11)] || '?';
+    const renamed = name !== (node?.attributes.friendly_name || c.entity).replace(/ Uzel$/, '');
+    const [first, ...rest] = (renamed ? upperFirst(name) : name).split(' - ');
+    return {
+      layout: 'device', name: escapeHtml(first), subtitle: escapeHtml(rest.join(' ').replace(/-/g, ' ')), icon: icon ? icon[1] : 'mdi:devices', color: unnamed ? 'orange' : 'grey',
+      lines: [`${wifi}${connection === 'wired' || isNaN(signal) ? '' : ` · ${String(Math.round(signal)).replace('-', '−')} dBm`}`, info.ip || 'Bez IP', info.mac ? info.mac.toUpperCase() : 'Bez MAC'],
+    };
+  },
+
+  /** Wi-Fi point: number of clients. "optional: true" means that a switched off point is not a fault. */
+  wifi_point: ({ r, c }) => {
+    const clients = r.num(c.clients);
+    const online = r.is(c.entity, 'on') || clients > 0;
+    const via = c.key ? r.attr(c.link, 'body')?.[c.key]?.pres : '';
+    return {
+      icon: 'mdi:access-point', value: online ? (isNaN(clients) ? '?' : clients) : c.optional ? 'Vypnutý' : 'Offline', unit: online ? 'zařízení' : '',
+      color: online ? 'green' : r.is(c.entity, 'off') && !c.optional ? 'orange' : 'grey', label: via ? `Přes ${escapeHtml(via)}` : NBSP, warning: 'Bod neodpovídá', strip: 'filled',
+    };
+  },
+
+  /** Entity that does not respond: room on top, device below. "offline_names" in domov.yaml overrides both. */
+  offline: ({ r, s, c }) => {
+    const entry = r.hass.entities?.[c.entity];
+    const device = r.hass.devices?.[entry?.device_id];
+    const full = device?.name_by_user || device?.name || r.attr(c.entity, 'friendly_name') || c.entity;
+    const parts = full.split(' - ');
+    const area = r.hass.areas?.[entry?.area_id || device?.area_id]?.name || 'Zařízení';
+    const [place, name] = s.offline_names?.[c.entity] || (parts.length > 1 ? [parts[0], parts.slice(1).join(' ')] : [area, full]);
+    const icons = { light: 'lightbulb-off-outline', fan: 'fan-off', switch: 'power-plug-off-outline', media_player: 'speaker-off', camera: 'cctv-off', sensor: 'battery-unknown' };
+    return { layout: 'offline', name: escapeHtml(place.replace('Dětský pokoj ', '')), value: escapeHtml(name.replace(/ baterie$/i, '')),
+      icon: `mdi:${icons[c.entity.split('.')[0]] || 'lan-disconnect'}`, color: 'orange' };
+  },
+
+  media: ({ r, c }) => {
+    const player = r.get(c.entity);
+    const a = player?.attributes || {};
+    const playing = player?.state === 'playing';
+    const length = a.media_duration || 0;
+    let position = a.media_position || 0;
+    if (playing && a.media_position_updated_at) {
+      position += (Date.now() - new Date(a.media_position_updated_at)) / 1000;
+    }
+    position = Math.max(0, Math.min(position, length));
+    const time = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+    const artist = a.media_artist || '';
+    let album = a.media_album_name || '';
+    if (artist && album.startsWith(`${artist} - `)) {
+      album = album.slice(artist.length + 3);
+    }
+    const volume = Math.round((a.volume_level || 0) * 100);
+    return {
+      layout: 'media', name: `${playing ? 'Teď hraje' : 'Pozastaveno'} – ${c.place || a.friendly_name}`, icon: 'mdi:music', value: escapeHtml(a.media_title || 'Neznámá skladba'), wrap: true,
+      label: [artist, album].filter(Boolean).map(escapeHtml).join(' · ') || NBSP, label_right: length ? `${time(position)} / ${time(length)}` : '',
+      color: playing ? 'blue' : 'grey', tint: playing, accent: ['blue'], progress: length ? (position / length) * 100 : null, refresh: playing ? 5 : 0,
+      volume_row: c.volume ? {
+        slider: { value: volume, min: 0, max: 100, color: 'blue', text: `${volume} %`, set: (value) => ['media_player', 'volume_set', { volume_level: value / 100 }, { entity_id: c.entity }] },
+        before: [{ icon: 'mdi:minus', tap_action: perform('media_player.volume_down', c.entity) }], after: [{ icon: 'mdi:plus', tap_action: perform('media_player.volume_up', c.entity) }],
+      } : null,
+      buttons: [
+        { icon: 'mdi:skip-previous', tap_action: perform('media_player.media_previous_track', c.entity) },
+        { icon: playing ? 'mdi:pause' : 'mdi:play', tap_action: perform('media_player.media_play_pause', c.entity) },
+        { icon: 'mdi:stop', tap_action: perform('media_player.media_stop', c.entity) },
+        { icon: 'mdi:skip-next', tap_action: perform('media_player.media_next_track', c.entity) },
+      ],
+    };
+  },
+
+  /** Volume of a media player or of a number entity. */
+  volume: ({ r, c }) => {
+    const isNumber = !c.entity.startsWith('media_player.');
+    const [domain] = c.entity.split('.');
+    const value = isNumber ? r.num(c.entity) : r.attr(c.entity, 'volume_level') * 100;
+    const [min, max, step] = [c.min ?? (isNumber ? r.attr(c.entity, 'min') : 0) ?? 0, c.max ?? (isNumber ? r.attr(c.entity, 'max') : 100) ?? 100, c.step ?? 2];
+    const set = (v) => (isNumber ? [domain, 'set_value', { value: v }, { entity_id: c.entity }] : ['media_player', 'volume_set', { volume_level: v / 100 }, { entity_id: c.entity }]);
+    const jump = (delta) => (isNumber ? perform(`${domain}.set_value`, c.entity, { value: Math.max(min, Math.min(max, value + delta)) }) : perform(`media_player.volume_${delta > 0 ? 'up' : 'down'}`, c.entity));
+    return { layout: 'media', name: `Hlasitost – ${c.place || ''}`, value: isNaN(value) ? '?' : `${Math.round(value)} %`,
+      inline_slider: { value: isNaN(value) ? 0 : value, min, max, color: 'blue', set },
+      buttons: [{ icon: 'mdi:minus', tap_action: jump(-step) }, { icon: 'mdi:plus', tap_action: jump(step) }] };
+  },
+};
+
+/** Air purifier quality → number in a circle. */
+const airBadge = (state) => ({ excellent: { number: 1, color: 'green' }, good: { number: 2, color: 'light-green' }, moderate: { number: 3, color: 'orange' }, poor: { number: 4, color: 'red' } }[state] || null);
+
+const trackers = new WeakMap();
+const trackerOf = (hass, entityId) => {
+  if (!hass.entities) {
+    return undefined;
+  }
+  if (!trackers.has(hass.entities)) {
+    const map = {};
+    for (const [id, entry] of Object.entries(hass.entities)) {
+      if (id.startsWith('device_tracker.') && entry.device_id && hass.states[id] && !map[entry.device_id]) {
+        map[entry.device_id] = id;
+      }
+    }
+    trackers.set(hass.entities, map);
+  }
+  return trackers.get(hass.entities)[hass.entities[entityId]?.device_id];
+};
+
+// -------------------------------------------------------------------------------------------------------------------- tile
+
+const SIZES = { room: [6, 1], mode: [12, 2], timer_switch: [12, 2], dryer: [12, 2], media: [12, 3], volume: [12, 2], ink: [12, 3], action: [12, 1], service: [12, 1], visit: [6, 'auto'], network_device: [6, 'auto'], offline: [6, 'auto'] };
+
+const css = `
+  :host { display: block; height: 100%; }
+  ha-card { position: relative; height: 100%; box-sizing: border-box; overflow: hidden; display: flex; flex-direction: column; cursor: pointer; padding: 10px 0 0;
+    -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; transition: background-color .2s; }
+  ha-card.idle { cursor: default; }
+  ha-card:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
+  .head { display: flex; align-items: center; justify-content: space-between; min-height: 24px; padding: 0 var(--pad); gap: 6px; }
+  .name { font-size: var(--name-size); font-weight: 500; line-height: 20px; color: var(--primary-text-color); min-width: 0; }
+  .head ha-icon { --mdc-icon-size: var(--icon-size); width: var(--icon-size); height: var(--icon-size); flex: none; display: flex; }
+  .icon-button { margin: -8px; padding: 8px; flex: none; }
+  .body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: space-between; padding: 0 var(--pad); gap: 8px; }
+  .value { font-size: var(--value-size); font-weight: 500; line-height: 1.2; min-width: 0; color: var(--primary-text-color); }
+  .value.wrap { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .unit, .side { font-size: var(--unit-size); font-weight: 500; }
+  .side { white-space: nowrap; align-self: center; line-height: 1.2; }
+  .side small { font-size: 14px; color: var(--secondary-text-color); margin-right: 3px; }
+  .strip { position: relative; box-sizing: border-box; min-height: var(--strip-height); padding: 6px var(--pad); font-size: var(--strip-size); line-height: 16px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .strip ha-icon { --mdc-icon-size: 20px; display: flex; margin: -4px 0; }
+  .strip.over { pointer-events: none; z-index: 1; }
+  .lock { --mdc-icon-size: 16px !important; color: var(--secondary-text-color); }
+  .slider { position: relative; overflow: hidden; touch-action: pan-y; cursor: pointer; }
+  .slider .fill { position: absolute; inset: 0 auto 0 0; }
+  .slider .text { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 14px; pointer-events: none; }
+  .strip-slider { position: absolute; left: 0; right: 0; bottom: 0; height: var(--strip-height); }
+  .big-slider { flex: 1; height: 42px; border-radius: 12px; background: ${mix('primary-text', 8)}; min-width: 0; }
+  .buttons { display: flex; gap: 1px; margin-top: auto; }
+  .buttons button { flex: 1 1 0; height: 28px; border-radius: 0; font-size: 12px; min-width: 0; }
+  button { border: 0; margin: 0; padding: 0; font: inherit; font-weight: 500; cursor: pointer; display: flex; align-items: center; justify-content: center; color: var(--primary-text-color);
+    background: ${mix('primary-text', 8)}; -webkit-tap-highlight-color: transparent; }
+  button:active { filter: brightness(1.25); }
+  button.on { background: var(--blue-color); color: #fff; }
+  button ha-icon { --mdc-icon-size: 20px; display: flex; }
+  .controls { display: flex; gap: 8px; align-items: center; }
+  .controls button { width: 44px; height: 44px; border-radius: 12px; font-size: 14px; white-space: nowrap; }
+  .controls button.wide { width: 62px; }
+  .controls button.round { border-radius: 50%; }
+  .controls button ha-icon { --mdc-icon-size: 22px; }
+  .with-controls { position: absolute; right: var(--pad); top: 10px; bottom: var(--strip-height); display: flex; align-items: center; }
+  .round { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 50%; }
+  .round ha-icon { --mdc-icon-size: 22px; display: flex; }
+  .volume { display: flex; align-items: center; gap: 8px; padding: 7px var(--pad); }
+  .progress { height: 4px; }
+  .progress div { height: 100%; background: var(--blue-color); }
+  .meta { display: flex; justify-content: space-between; gap: 8px; padding: 0 var(--pad); height: 26px; font-size: 12px; line-height: 16px; color: var(--secondary-text-color); white-space: nowrap; }
+  .meta span:first-child { overflow: hidden; text-overflow: ellipsis; }
+  .corner { position: absolute; right: var(--pad); top: 10px; text-align: right; font-size: 12px; line-height: 24px; color: var(--secondary-text-color); }
+  ha-card.row { flex-direction: row; align-items: center; gap: 12px; padding: 0 var(--pad); min-height: 56px; }
+  ha-card.row .grow { flex: 1; min-width: 0; }
+  ha-card.row > ha-icon { --mdc-icon-size: 24px; display: flex; flex: none; }
+  ha-card.row .sub { font-size: 12px; line-height: 16px; color: var(--primary-text-color); }
+  ha-card.row.room { gap: 16px; padding-left: 16px; }
+  ha-card.row.room .sub { letter-spacing: .4px; }
+  ha-card.row.service { gap: 10px; padding: 0 var(--pad) 0 10px; }
+  ha-card.row .circle { width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex: none; }
+  ha-card.row .circle ha-icon { --mdc-icon-size: 24px; display: flex; }
+  .people { flex: 1; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 1px; margin-top: -10px; }
+  .people > div { display: flex; flex-direction: column; align-items: center; }
+  .people .face { flex: 1; display: flex; align-items: center; }
+  .people img { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; }
+  .people .away { filter: grayscale(1) opacity(.6); }
+  .people .place { box-sizing: border-box; width: 100%; height: 28px; padding: 6px 4px; font-size: 12px; line-height: 16px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--secondary-text-color); background: ${mix('primary-text', 6)}; }
+  .photo { aspect-ratio: 16 / 9; display: flex; align-items: center; justify-content: center; margin-top: -10px; color: var(--secondary-text-color); }
+  .photo img { display: block; width: 100%; height: 100%; object-fit: contain; }
+  ha-card.device { height: 120px; padding-bottom: 10px; }
+  ha-card.device .head { align-items: flex-start; }
+  ha-card.device .name { font-size: 15px; font-weight: 600; line-height: 18px; }
+  ha-card.device .name div { font-size: 13px; font-weight: 400; color: var(--secondary-text-color); }
+  .lines { margin-top: auto; padding: 0 var(--pad); font-size: 11px; line-height: 15px; color: var(--secondary-text-color); white-space: nowrap; }
+  .lines div:first-child { font-size: 13px; line-height: 18px; color: var(--primary-text-color); }
+  ha-card.offline { height: 88px; padding: 6px 0; }
+  ha-card.offline .value { font-size: 22px; line-height: 1.1; }
+  .ink { flex: 1; display: flex; align-items: flex-end; gap: 10px; padding: 0 var(--pad) 10px; }
+  .ink > div { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; color: var(--secondary-text-color); }
+  .ink b { font-size: 18px; font-weight: 500; color: var(--primary-text-color); }
+  .ink .tank { width: 100%; height: 64px; border-radius: 8px; background: var(--divider-color); display: flex; align-items: flex-end; overflow: hidden; }
+  .ink .tank div { width: 100%; }
+  .error { padding: 0 var(--pad) 10px; font-size: 13px; color: var(--error-color); }
+`;
+
+const icon = (name, color, extra = '') => (name ? `<ha-icon icon="${escapeHtml(name)}" style="${color ? `color: ${color}` : ''}" ${extra}></ha-icon>` : '');
+const button = (b, index, group) => `<button type="button" data-group="${group}" data-index="${index}" class="${b.active ? 'on' : ''} ${b.wide ? 'wide' : ''} ${b.icon === 'mdi:power' ? 'round' : ''}" aria-label="${escapeHtml(b.name || b.title || b.icon || '')}">${b.icon && !b.name ? icon(b.icon) : escapeHtml(b.name || '')}</button>`;
+
+class DomovTile extends HTMLElement {
+  static getStubConfig(hass, entities) {
+    return { kind: 'tile', entity: (entities || []).find((id) => id.startsWith('sensor.')) || 'sun.sun' };
+  }
+
+  static getConfigForm() {
+    return editorForm();
+  }
+
+  constructor() {
+    super();
+    this.attachShadow({ mode: 'open' });
+    this.reader = new Reader();
+  }
+
+  setConfig(config) {
+    if (config.kind && !KINDS[config.kind]) {
+      throw new Error(`Neznámý druh dlaždice "${config.kind}". Možnosti: ${Object.keys(KINDS).join(', ')}`);
+    }
+    this.config = config;
+    this.html = null;
+    this.refresh(true);
+  }
+
+  set hass(hass) {
+    const previous = this.reader.hass;
+    store.connect(hass);
+    if (!previous || this.reader.changed(hass) || previous.user !== hass.user || previous.entities !== hass.entities) {
+      this.reader.hass = hass;
+      this.refresh(true);
+    } else {
+      this.reader.hass = hass;
+    }
+    if (this.embedded) {
+      this.embedded.forEach((card) => { card.hass = hass; });
+    }
+  }
+
+  get hass() { return this.reader.hass; }
+
+  connectedCallback() {
+    store.tiles.add(this);
+    this.refresh(true);
+  }
+
+  disconnectedCallback() {
+    store.tiles.delete(this);
+    clearInterval(this.timer);
+    this.timer = null;
+    this.seconds = 0;
+  }
+
+  /** Size on the 12-column grid. Home Assistant asks before the tile gets any state, so it depends only on the kind. */
+  size() {
+    const { kind, columns, rows, volume } = this.config;
+    const [defaultColumns, defaultRows] = SIZES[kind] || [6, 2];
+    return { columns: columns || defaultColumns, rows: rows || (kind === 'media' && volume ? 4 : defaultRows) };
+  }
+
+  getCardSize() {
+    const { rows } = this.size();
+    return rows === 'auto' ? 3 : rows;
+  }
+
+  getGridOptions() {
+    return { ...this.size(), min_columns: 3 };
+  }
+
+  /** Puts together the kind, the room from domov.yaml and the configuration of this tile. */
+  build() {
+    const c = this.config;
+    const s = store.data;
+    const r = this.reader;
+    const room = c.room ? s.rooms[c.room] : undefined;
+    if (c.room && !room) {
+      // Until the settings arrive for the first time the tile stays empty instead of showing an error.
+      return { buttons: [], controls: [], accent: s.tiles.warning_colors, tap_action: { action: 'none' }, evaluator: new Evaluator(c, r, this), name: store.loaded ? c.name || c.room : '',
+        ...(store.loaded ? { value: '?', label: `Pokoj „${escapeHtml(c.room)}“ není v domov.yaml`, color: 'red' } : { color: 'grey' }) };
+    }
+    const base = KINDS[c.kind || 'tile']({ c, s, r, room, key: c.room, el: this });
+    const entity = c.entity || base.entity;
+    const e = new Evaluator({ ...c, entity }, r, this);
+    if (entity) {
+      r.get(entity);
+    }
+    const model = { ...base, entity };
+    if (Array.isArray(c.corner)) {
+      model.corner = c.corner.map((line) => `<div style="${line.color ? `color: var(--${e.color(line.color, {}, 'secondary-text')}-color)` : ''}">${e.text(line.text)}</div>`).join('');
+    }
+    for (const key of ['name', 'unit', 'side', ...(Array.isArray(c.corner) ? [] : ['corner'])]) {
+      if (c[key] !== undefined) {
+        model[key] = e.text(c[key]);
+      }
+    }
+    if (c.icon !== undefined) {
+      model.icon = e.isJs(c.icon) ? e.js(c.icon) : typeof c.icon === 'object' ? e.pick(c.icon) : c.icon;
+    }
+    if (c.color !== undefined) {
+      model.color = e.color(c.color);
+    }
+    if (c.icon_color !== undefined) {
+      model.icon_color = e.color(c.icon_color, {}, null);
+    }
+    const extra = { color: model.color };
+    if (c.value !== undefined) {
+      model.value = e.text(c.value, extra);
+    } else if (model.value === undefined && entity) {
+      model.value = e.text(c.kind && c.kind !== 'tile' ? '' : '{}');
+    }
+    if (typeof model.value === 'string' && model.value.startsWith('?')) {
+      model.value = '?';
+      model.unit = '';
+    }
+    model.accent = c.accent || model.accent || s.tiles.warning_colors;
+    model.strip = c.strip || model.strip;
+    model.warning_text = c.warning !== undefined ? e.text(c.warning, extra) : model.warning;
+    if (c.label !== undefined) {
+      model.label = e.text(c.label, extra);
+    }
+    if (c.bar !== undefined) {
+      model.bar = e.bar(c.bar);
+    }
+    model.restricted = c.restricted ?? model.restricted;
+    model.lock = c.lock ?? model.lock;
+    const list = (buttons) => buttons.map((b) => ({ ...b, name: b.name && e.text(b.name), icon: e.isJs(b.icon) ? e.js(b.icon) : b.icon,
+      active: b.active === undefined ? false : typeof b.active === 'object' ? e.matches(b.active) : e.isJs(b.active) ? !!e.js(b.active) : b.active })).filter((b) => b.show === undefined || e.matches(b.show));
+    model.buttons = list(c.buttons || model.buttons || []);
+    model.controls = list(c.controls || model.controls || []);
+    model.tint = c.tint === undefined ? model.tint : typeof c.tint === 'boolean' ? c.tint : e.isJs(c.tint) ? !!e.js(c.tint) : e.matches(c.tint);
+    if (c.volume_row) {
+      const v = c.volume_row;
+      const value = r.num(v.entity) || 0;
+      const [domain] = v.entity.split('.');
+      model.volume_row = {
+        slider: { value, min: v.min ?? r.attr(v.entity, 'min') ?? 0, max: v.max ?? r.attr(v.entity, 'max') ?? 100, color: 'blue', text: `${Math.round(value)}`, set: (n) => [domain, 'set_value', { value: n }, { entity_id: v.entity }] },
+        before: [{ icon: 'mdi:minus', tap_action: perform(`${domain}.decrement`, v.entity) }],
+        after: [{ icon: 'mdi:plus', tap_action: perform(`${domain}.increment`, v.entity) }, ...list(v.buttons || [])],
+      };
+    }
+    model.tap_action = c.tap_action || model.tap_action || (entity ? more() : { action: 'none' });
+    model.icon_tap_action = c.icon_tap_action || model.icon_tap_action;
+    model.evaluator = e;
+    return model;
+  }
+
+  refresh() {
+    if (!this.config || !this.reader.hass || !this.isConnected) {
+      return;
+    }
+    this.reader.used.clear();
+    let html;
+    this.reader.all = false;
+    try {
+      this.model = this.build();
+      html = this.render(this.model);
+    } catch (err) {
+      console.error('domov-tile', this.config, err);
+      this.model = { buttons: [], controls: [], tap_action: { action: 'none' } };
+      html = `<ha-card class="idle"><div class="head"><div class="name">${escapeHtml(this.config.name || this.config.entity || 'Dlaždice')}</div></div><div class="error">${escapeHtml(err.message)}</div></ha-card>`;
+    }
+    const seconds = this.config.refresh || this.model.refresh || 0;
+    if (seconds !== this.seconds) {
+      clearInterval(this.timer);
+      this.seconds = seconds;
+      this.timer = seconds ? setInterval(() => this.refresh(), seconds * 1000) : null;
+    }
+    if (html !== this.html && !this.dragging) {
+      this.html = html;
+      this.shadowRoot.innerHTML = `<style>${css}</style>${html}`;
+      this.bind();
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------------------------- painting
+
+  render(m) {
+    const t = store.data.tiles;
+    const size = `--pad:${t.padding}px;--value-size:${t.value_size}px;--unit-size:${t.unit_size}px;--name-size:${t.name_size}px;--strip-size:${t.strip_size}px;--icon-size:${t.icon_size}px;--strip-height:${t.strip_height}px;`;
+    const accented = m.accent?.includes(m.color);
+    const tinted = (m.color === 'red' && !m.never_tint) || (m.tint && accented);
+    const background = tinted ? `background-color:${mix(m.color, t.warning_background, 'var(--card-background-color)')};` : '';
+    const iconColor = m.icon_color ? `var(--${m.icon_color}-color)`
+      : !m.plain_icon && (accented || ['orange', 'amber', 'red', 'deep-orange'].includes(m.color)) && m.color !== 'grey' ? `var(--${m.color}-color)` : 'var(--secondary-text-color)';
+    const clickable = m.tap_action?.action !== 'none';
+    const open = (cls) => `<ha-card class="${cls} ${clickable ? '' : 'idle'}" style="${size}${background}" ${clickable ? 'tabindex="0" role="button"' : ''}>`;
+    const locked = m.lock ? icon(this.allowed() ? 'mdi:lock-open-variant-outline' : 'mdi:lock', '', 'class="lock"') : '';
+
+    if (m.layout === 'row') {
+      const mark = m.circle ? `<div class="circle" style="background:${mix(m.circle, 20)}">${icon(m.icon, `var(--${m.circle}-color)`)}</div>` : icon(m.icon, tinted || accented || (m.any_color && m.color !== 'grey') ? `var(--${m.color}-color)` : m.any_color ? 'var(--grey-color)' : 'var(--secondary-text-color)');
+      const right = m.side !== undefined ? `<span class="strip" style="padding:0;color:var(--secondary-text-color)">${m.side}</span>` : '';
+      return `${open(m.circle ? 'row service' : m.any_color ? 'row room' : 'row')}${mark}<div class="grow"><div class="name">${m.name ?? ''}</div>${m.label ? `<div class="sub">${m.label}</div>` : ''}</div>${right}${locked}</ha-card>`;
+    }
+    if (m.layout === 'people') {
+      return `${open('idle')}<div class="people">${m.people.map((p, i) => `<div data-person="${i}"><div class="face">${p.picture ? `<img class="${p.home ? '' : 'away'}" src="${escapeHtml(p.picture)}" alt="${escapeHtml(p.name)}">` : icon('mdi:account', '')}</div><div class="place">${escapeHtml(p.place)}</div></div>`).join('')}</div></ha-card>`;
+    }
+    if (m.layout === 'photo') {
+      return `${open('photo-card')}<div class="photo">${m.image ? `<img src="${escapeHtml(m.image)}" alt="" loading="lazy">` : icon('mdi:account-off-outline', '')}</div>${this.strip(m, t)}</ha-card>`;
+    }
+    const orangeTint = m.layout === 'device' && m.color === 'orange' ? `background-color:${mix('orange', t.warning_background, 'var(--card-background-color)')}` : '';
+    if (m.layout === 'device') {
+      return `<ha-card class="device" tabindex="0" role="button" style="${size}${orangeTint}"><div class="head"><div class="name">${m.name}${m.subtitle ? `<div>${m.subtitle}</div>` : ''}</div>${icon(m.icon, iconColor)}</div><div class="lines">${m.lines.map((l) => `<div>${escapeHtml(l)}</div>`).join('')}</div></ha-card>`;
+    }
+    const head = `<div class="head"><div class="name">${m.name ?? ''}</div>${m.icon && !m.round_icon && !m.controls.length ? (m.icon_tap_action ? `<div class="icon-button" data-icon>${icon(m.icon, iconColor)}</div>` : icon(m.icon, iconColor)) : ''}</div>`;
+    const unit = m.unit ? `<span class="unit"> ${m.unit}</span>` : '';
+    const inline = m.inline_slider ? this.slider(m.inline_slider, 'inline', 'big-slider') : '';
+    const side = m.side ? `<div class="side">${m.side}</div>` : '';
+    const body = `<div class="body"><div class="value ${m.wrap ? 'wrap' : ''}">${m.value ?? ''}${unit}</div>${side}${inline}</div>`;
+    if (m.layout === 'offline') {
+      return `${open('offline')}${head}${body}</ha-card>`;
+    }
+    if (m.layout === 'ink') {
+      return `${open('')}${head}<div class="ink">${m.ink.map((i) => `<div><b>${isNaN(i.value) ? '?' : `${Math.round(i.value)} %`}</b><div class="tank"><div style="height:${isNaN(i.value) ? 0 : Math.max(0, Math.min(100, i.value))}%;background:${escapeHtml(i.color)}"></div></div>${escapeHtml(i.name)}</div>`).join('')}</div></ha-card>`;
+    }
+    const corner = m.corner ? `<div class="corner">${m.corner}</div>` : '';
+    const row = m.volume_row ? `<div class="volume"><div class="controls">${m.volume_row.before.map((b, i) => button(b, i, 'before')).join('')}</div>${this.slider(m.volume_row.slider, 'volume', 'big-slider')}<div class="controls">${m.volume_row.after.map((b, i) => button(b, i, 'after')).join('')}</div></div>` : '';
+    const buttons = m.buttons.length ? `<div class="buttons">${m.buttons.map((b, i) => button(b, i, 'buttons')).join('')}</div>` : '';
+    if (m.layout === 'media' || buttons || row) {
+      const meta = m.label !== undefined && m.layout === 'media' && !m.inline_slider ? `<div class="meta"><span>${m.label}</span><span>${m.label_right || ''}</span></div>` : '';
+      const progress = m.progress != null ? `<div class="progress" style="background:${mix('primary-text', 8)}"><div style="width:${m.progress}%"></div></div>` : '';
+      const controls = m.controls.length ? `<div class="with-controls" style="bottom:${row ? 86 : 28}px"><div class="controls">${m.controls.map((b, i) => button(b, i, 'controls')).join('')}</div></div>` : '';
+      return `${open('')}${head}${body}${meta}${corner}${controls}${row}${progress}${buttons}</ha-card>`;
+    }
+    const controls = m.controls.length ? `<div class="with-controls"><div class="controls">${m.controls.map((b, i) => button(b, i, 'controls')).join('')}</div></div>` : '';
+    const round = m.round_icon ? `<div class="with-controls"><div class="round" style="background:${m.active ? 'var(--blue-color)' : mix('primary-text', 8)}">${icon(m.icon, m.active ? '#ffffff' : 'var(--secondary-text-color)')}</div></div>` : '';
+    return `${open('')}${head}${body}${controls}${round}${m.slider ? this.slider(m.slider, 'strip', 'strip-slider') : ''}${this.strip(m, t, locked)}</ha-card>`;
+  }
+
+  strip(m, t, locked = '') {
+    const warns = ['orange', 'red', 'blue'].includes(m.color);
+    const accented = m.accent?.includes(m.color);
+    let label = m.label;
+    if (warns && m.warning_text !== undefined) {
+      label = m.warning_text;
+    }
+    if (m.strip === 'none' || (m.strip === 'warning' && !warns)) {
+      return `<div class="strip">${NBSP}${locked}</div>`;
+    }
+    const empty = label === undefined || label === '' || label === NBSP;
+    if (m.strip === 'filled' && empty) {
+      return `<div class="strip">${NBSP}</div>`;
+    }
+    const color = accented ? m.color : 'primary-text';
+    const base = accented ? t.warning_strip : t.neutral_strip;
+    let background = mix(color, base);
+    if (m.slider) {
+      background = 'transparent';
+    } else if (m.bar !== null && m.bar !== undefined && !isNaN(m.bar)) {
+      const width = Math.max(2, Math.min(100, m.bar));
+      background = `linear-gradient(to right, ${mix(color, base + 14)} ${width}%, ${mix(color, accented ? t.warning_background : t.neutral_strip)} ${width}%)`;
+    }
+    const badge = m.badge ? icon(`mdi:numeric-${m.badge.number}-circle`, `var(--${m.badge.color}-color)`) : '';
+    return `<div class="strip ${m.slider ? 'over' : ''}" style="background:${background};color:var(--${accented ? 'primary' : 'secondary'}-text-color)"><span>${empty ? NBSP : label}</span>${m.label_right ? `<span>${m.label_right}</span>` : ''}${badge}${locked}</div>`;
+  }
+
+  slider(s, id, cls) {
+    const percent = ((s.value - s.min) / (s.max - s.min)) * 100;
+    const strip = cls === 'strip-slider';
+    return `<div class="slider ${cls}" data-slider="${id}" role="slider" aria-valuenow="${Math.round(s.value)}" aria-valuemin="${s.min}" aria-valuemax="${s.max}" style="${strip ? `background:${mix(s.color, 21)}` : ''}"><div class="fill" style="width:${percent}%;background:${strip ? mix(s.color, 55) : `var(--${s.color}-color)`}"></div>${s.text ? `<div class="text">${escapeHtml(s.text)}</div>` : ''}</div>`;
+  }
+
+  // -------------------------------------------------------------------------------------------------------------- actions
+
+  /** restricted: true = admin and users from domov.yaml, restricted: admin = only admin. */
+  allowed() {
+    const user = this.reader.hass.user;
+    return !!user && (user.is_admin || (this.model?.restricted !== 'admin' && store.data.access.users.includes(user.id)));
+  }
+
+  run(action, restricted) {
+    if (restricted && !this.allowed()) {
+      this.dispatchEvent(new CustomEvent('hass-notification', { detail: { message: this.config.restricted_message || store.data.access.message }, bubbles: true, composed: true }));
+      return;
+    }
+    const resolved = this.model.evaluator.action(action);
+    if (resolved && resolved.action !== 'none') {
+      this.dispatchEvent(new CustomEvent('hass-action', { detail: { config: { entity: this.model.entity, tap_action: resolved }, action: 'tap' }, bubbles: true, composed: true }));
+    }
+  }
+
+  bind() {
+    const root = this.shadowRoot;
+    const card = root.querySelector('ha-card');
+    const m = this.model;
+    const on = (selector, handler) => root.querySelectorAll(selector).forEach((node) => node.addEventListener('click', (event) => {
+      event.stopPropagation();
+      handler(node);
+    }));
+    card.addEventListener('click', () => this.run(this.model.tap_action, this.model.restricted));
+    card.addEventListener('keydown', (event) => {
+      if (event.target === card && ['Enter', ' '].includes(event.key)) {
+        event.preventDefault();
+        this.run(this.model.tap_action, this.model.restricted);
+      }
+    });
+    on('[data-icon]', () => this.run(this.model.icon_tap_action, this.model.restricted));
+    on('[data-person]', (node) => this.run(more(this.model.people[node.dataset.person].entity)));
+    on('button', (node) => {
+      const { group, index } = node.dataset;
+      const source = ['before', 'after'].includes(group) ? this.model.volume_row[group] : this.model[group];
+      this.run(source[index].tap_action);
+    });
+    root.querySelectorAll('[data-slider]').forEach((node) => this.bindSlider(node, { strip: m.slider, inline: m.inline_slider, volume: m.volume_row?.slider }[node.dataset.slider]));
+  }
+
+  /** Horizontal drag changes the value, vertical movement scrolls the page (touch-action: pan-y). */
+  bindSlider(node, slider) {
+    const fill = node.querySelector('.fill');
+    const text = node.querySelector('.text');
+    let value = slider.value;
+    const move = (event) => {
+      const box = node.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(1, (event.clientX - box.left) / box.width));
+      value = Math.round(slider.min + ratio * (slider.max - slider.min));
+      fill.style.width = `${ratio * 100}%`;
+      if (text) {
+        text.textContent = slider.text.includes('%') ? `${value} %` : value;
+      }
+    };
+    node.addEventListener('click', (event) => event.stopPropagation());
+    node.addEventListener('pointerdown', (event) => {
+      this.dragging = true;
+      this.start = value;
+      node.setPointerCapture(event.pointerId);
+      move(event);
+    });
+    node.addEventListener('pointermove', (event) => this.dragging && move(event));
+    node.addEventListener('pointerup', () => {
+      if (!this.dragging) {
+        return;
+      }
+      const [domain, service, data, target] = slider.set(value);
+      this.reader.hass.callService(domain, service, data, target);
+      setTimeout(() => {
+        this.dragging = false;
+        this.html = null;
+        this.refresh();
+      }, 1000);
+    });
+    node.addEventListener('pointercancel', () => {
+      this.dragging = false;
+      this.html = null;
+      this.refresh();
+    });
+  }
+}
+
+// ------------------------------------------------------------------------------------------------------------------ editor
+
+const KIND_NAMES = {
+  tile: 'Obecná dlaždice', light: 'Světlo', opening: 'Okno nebo dveře', temperature: 'Teplota v pokoji', humidity: 'Vlhkost v pokoji', climate: 'Teplota a vlhkost pokoje', room: 'Pokoj na úvodní stránce', weather: 'Venku',
+  timer_switch: 'Zásuvka s časovačem', dryer: 'Sušička', leak: 'Únik vody', mode: 'Režim domu', action: 'Tlačítko', service: 'Tlačítko s potvrzením a zámkem', person: 'Kdo je doma', visit: 'Snímek z kamery',
+  ink: 'Inkoust v tiskárně', network_device: 'Zařízení v síti', wifi_point: 'Wi-Fi bod', offline: 'Zařízení, které neodpovídá', media: 'Přehrávač', volume: 'Hlasitost',
+};
+const LABELS = {
+  kind: 'Druh', room: 'Pokoj', entity: 'Entita', name: 'Název', icon: 'Ikona', value: 'Hodnota', unit: 'Jednotka (malá)', label: 'Text v pruhu', color: 'Barva', bar: 'Naplnění pruhu',
+  place: 'Místo', strip: 'Pruh', tap_action: 'Po klepnutí', icon_tap_action: 'Po klepnutí na ikonu', warning: 'Text při upozornění',
+};
+const HELP = {
+  room: 'Pokoje jsou v souboru domov.yaml.', value: 'Třeba {} pro stav, {sensor.x|1} pro číslo na jedno desetinné místo, {sensor.x|when} pro den a čas.',
+  color: 'Název barvy, nebo pravidla. První, které platí, vyhraje.', bar: 'Entita s procenty, nebo {entity, max}.', strip: 'Kdy se má pruh dole ukázat.',
+};
+
+function editorForm() {
+  const rooms = Object.entries(store.data.rooms).map(([value, room]) => ({ value, label: room.name || value }));
+  return {
+    schema: [
+      { name: 'kind', selector: { select: { mode: 'dropdown', options: Object.entries(KIND_NAMES).map(([value, label]) => ({ value, label })) } } },
+      { name: 'room', selector: { select: { mode: 'dropdown', options: rooms } } },
+      { name: 'entity', selector: { entity: {} } },
+      { type: 'grid', name: '', schema: [{ name: 'name', selector: { text: {} } }, { name: 'icon', selector: { icon: {} } }, { name: 'value', selector: { text: {} } }, { name: 'unit', selector: { text: {} } }] },
+      { name: 'label', selector: { text: {} } },
+      { name: 'strip', selector: { select: { mode: 'dropdown', options: [{ value: 'always', label: 'Vždy' }, { value: 'warning', label: 'Jen při upozornění' }, { value: 'none', label: 'Nikdy' }] } } },
+      { name: 'color', selector: { object: {} } },
+      { name: 'bar', selector: { object: {} } },
+      { name: 'tap_action', selector: { ui_action: {} } },
+    ],
+    computeLabel: (field) => LABELS[field.name] || field.name,
+    computeHelper: (field) => HELP[field.name],
+    assertConfig: (config) => {
+      for (const key of ['name', 'icon', 'value', 'unit', 'label']) {
+        if (config[key] !== undefined && typeof config[key] !== 'string') {
+          throw new Error(`Pole „${LABELS[key]}“ má víc možností podle stavu, uprav ho v YAML.`);
+        }
+      }
+    },
+  };
+}
+
+if (!customElements.get('domov-tile')) {
+  customElements.define('domov-tile', DomovTile);
+  window.customCards = window.customCards || [];
+  window.customCards.push({ type: 'domov-tile', name: 'Domov – dlaždice', description: 'Jednotná dlaždice podle domov.yaml', preview: true });
+  window.domovTile = { version: VERSION, kinds: Object.keys(KINDS), store };
+  console.info(`domov-tile ${VERSION}`);
+}

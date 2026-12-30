@@ -1,0 +1,8 @@
+reload:
+save_settings:
+  fields:
+    text:
+      required: true
+      selector:
+        text:
+          multiline: true
