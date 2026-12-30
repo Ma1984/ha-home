@@ -26,6 +26,9 @@ DEHUMIDIFIER = vol.Schema(
     },
     extra=vol.ALLOW_EXTRA,
 )
+CARD = vol.Schema({vol.Required("type"): str}, extra=vol.ALLOW_EXTRA)
+LIGHT = vol.Schema({vol.Required("entity"): cv.entity_id}, extra=vol.ALLOW_EXTRA)
+SECTION = vol.Schema({vol.Optional("title"): str, vol.Required("cards"): [CARD]}, extra=vol.ALLOW_EXTRA)
 ROOM = vol.Schema(
     {
         vol.Required("name"): str,
@@ -34,6 +37,9 @@ ROOM = vol.Schema(
         vol.Optional("humidity"): cv.entity_id,
         vol.Optional("opening"): OPENING,
         vol.Optional("dehumidifier"): DEHUMIDIFIER,
+        vol.Optional("water"): LIGHT,
+        vol.Optional("lights"): [LIGHT],
+        vol.Optional("sections"): [SECTION],
     },
     extra=vol.ALLOW_EXTRA,
 )
@@ -68,7 +74,7 @@ access:
   users: []
   message: Tohle může jen správce.
 
-# Pokoje. V dlaždici pak stačí "kind: room", "room: loznice" a "show: temperature".
+# Pokoje. V kartě „Domov – Pokoj“ pak stačí vybrat pokoj a co ukázat.
 rooms: {}
 #  loznice:
 #    name: Ložnice

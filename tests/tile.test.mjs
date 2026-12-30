@@ -26,7 +26,7 @@ function tile(config, states, user = { is_admin: true, id: 'admin' }) {
     const [state, attributes = {}] = [].concat(s);
     return [id, { entity_id: id, state, attributes, last_changed: new Date().toISOString() }];
   }));
-  const el = new elements['domov-tile']();
+  const el = new elements[config.type?.slice(7) || 'domov-tile']();
   el.setConfig(config);
   el.hass = { states: all, user, entities: {}, devices: {}, areas: {}, connection: { subscribeMessage: (send) => { send(SETTINGS); return Promise.resolve(); } } };
   el.refresh();
@@ -100,8 +100,8 @@ test('a device is recognised by its entity', () => {
 });
 
 test('a room says what it can show', () => {
-  assert.throws(() => tile({ kind: 'room', room: 'bedroom', show: 'pressure' }, {}), /Možnosti: activity, temperature/);
-  assert.throws(() => tile({ kind: 'room', room: 'bedroom', show: ['opening', 'temperature'] }, {}), /neumí ukázat/);
+  assert.throws(() => tile({ kind: 'room', room: 'bedroom', show: 'pressure' }, {}), /Možnosti: activity, climate, temperature/);
+  assert.throws(() => tile({ kind: 'room', room: 'bedroom', show: ['opening', 'temperature'] }, {}), /Neumí ukázat/);
   assert.equal(tile({ kind: 'room', room: 'bedroom', show: ['humidity'] }, {}).view, 'humidity');
 });
 
@@ -112,4 +112,65 @@ test('kinds from version 0.1 still work', () => {
   assert.deepEqual(now({ kind: 'service', entity: 'button.a' }), ['button', 'button']);
   assert.deepEqual(now({ kind: 'ink', colors: [] }), ['tile', 'levels']);
   assert.deepEqual(now({ kind: 'offline', entity: 'light.a' }), ['device', 'offline']);
+});
+
+test('texts and icons can follow rules', () => {
+  const config = { entity: 'sensor.a', icon: [{ below: 1, icon: 'mdi:alert' }, 'mdi:check'], value: [{ known: false, text: '?' }, { below: 1, text: 'Nejde' }, '{|0} W'],
+    label: [{ entity: 'sensor.b', starts: ['x', 'y'], if: { entity: 'sensor.c', state: 'on' }, text: 'první' }, { entity: ['sensor.b', 'sensor.c'], contains: 'z', text: 'druhý' }, 'jinak'] };
+  const of = (a, b, c) => { const m = tile(config, { 'sensor.a': a, 'sensor.b': b, 'sensor.c': c }).model; return [m.icon, m.value, m.label]; };
+  assert.deepEqual(of('0', 'xa', 'on'), ['mdi:alert', 'Nejde', 'první']);
+  assert.deepEqual(of('5', 'xa', 'z'), ['mdi:check', '5 W', 'druhý']);
+  assert.deepEqual(of('unknown', 'q', 'on'), ['mdi:check', '?', 'jinak']);
+});
+
+test('calculations, ranges and formats', () => {
+  const states = { 'sensor.a': ['7', { last_period: 2.5 }], 'sensor.b': '3', 'sensor.c': 'unknown', 'sensor.t': '19,3 °C · cíl 20 °C', 'sensor.w': '1530' };
+  const of = (value) => tile({ entity: 'sensor.a', value }, states).model.value;
+  assert.equal(of('{sensor.a + sensor.b * 2 - 1}'), '12');
+  assert.equal(of('{sensor.a.last_period + sensor.b|1}'), '5,5');
+  assert.equal(of('{sensor.a + sensor.c}'), '?');
+  assert.equal(of('{sensor.b – sensor.a|1.1}'), '3,0 – 7,0');
+  assert.equal(of('{sensor.a – sensor.a|0}'), '7');
+  assert.equal(of('{sensor.t|num2} {sensor.t|last}'), '20 cíl 20 °C');
+  assert.equal(of('{sensor.w|power}').replace(/\u00a0/g, ' '), '1,5 kW');
+  assert.equal(tile({ entity: 'sensor.a', color: [{ above: '2 * sensor.b', color: 'red' }, 'green'] }, states).model.color, 'red');
+});
+
+test('a tap can depend on the state', () => {
+  const config = { type: 'custom:domov-button', entity: 'script.a', tap_action: [{ if: { state: 'on' }, action: 'more-info' }, { action: 'navigate', navigation_path: '/x' }] };
+  assert.deepEqual(tile(config, { 'script.a': 'on' }).model.tap_action, { action: 'more-info' });
+  assert.equal(tile(config, { 'script.a': 'off' }).model.tap_action.navigation_path, '/x');
+});
+
+test('a card refuses settings of another card and explains it', () => {
+  assert.throws(() => tile({ type: 'custom:domov-device', entity: 'light.a', room: 'bedroom' }, {}), /Zařízení: nastavení „room“ sem nepatří/);
+  assert.throws(() => tile({ type: 'custom:domov-room', room: 'bedroom', timer: 'timer.a' }, {}), /sem nepatří/);
+  assert.equal(tile({ type: 'custom:domov-room', room: 'bedroom', show: 'temperature', grid_options: {}, card_mod: {}, visibility: [] }, {}).view, 'temperature');
+  assert.match(tile({ type: 'custom:domov-room', room: 'bedroom', show: 'dehumidifier' }, {}).model.label, /chybí „dehumidifier“/);
+});
+
+test('every card offers only its own settings, and what it suggests is valid', () => {
+  const states = { 'light.a': 'on', 'sensor.a': ['1', { unit_of_measurement: 'W' }], 'media_player.a': 'off', 'script.a': 'off', 'sensor.t': '20', 'sensor.x_uzel': 'y', 'person.a': ['home', { friendly_name: 'A' }] };
+  const hass = { states: Object.fromEntries(Object.entries(states).map(([id, s]) => [id, { state: [].concat(s)[0], attributes: [].concat(s)[1] || {} }])) };
+  for (const { type, getEntitySuggestion } of window.customCards) {
+    const card = elements[type].card;
+    const names = (schema) => schema.flatMap((field) => (field.schema ? names(field.schema) : [field.name]));
+    for (const name of names(elements[type].getConfigForm().schema)) {
+      assert.ok(card.fields.includes(name) || ['name', 'icon', 'label', 'color', 'tap_action'].includes(name), `${type}: ${name}`);
+    }
+    for (const id of Object.keys(states)) {
+      (getEntitySuggestion(hass, id) || []).forEach(({ config }) => tile(config, states));
+    }
+    tile({ type: `custom:${type}`, ...elements[type].getStubConfig(hass, [], Object.keys(states)) }, states);
+  }
+});
+
+test('the page of a room is made from the settings', async () => {
+  const page = elements['ll-strategy-view-domov-room'];
+  const hass = { connection: { subscribeMessage: (send) => { send(SETTINGS); return Promise.resolve(); } } };
+  const view = await page.generate({ room: 'bedroom' }, hass);
+  assert.deepEqual(view.sections.map((s) => s.cards.map((c) => c.show || c.heading)), [['Senzory', 'climate', 'opening']]);
+  assert.equal((await page.generate({ room: 'bedroom', page: 'climate' }, hass)).sections[0].cards.length, 4);
+  assert.equal(page.shouldRegenerate({ room: 'bedroom' }), false);
+  await assert.rejects(page.generate({ room: 'attic' }, hass), /není v domov.yaml/);
 });
