@@ -5,11 +5,12 @@
  * websocket subscription. A tile in a dashboard only says what is specific to it.
  *
  *   type: custom:domov-tile
- *   kind: temperature
+ *   kind: room
  *   room: bedroom
+ *   show: temperature
  */
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const BAD = ['unknown', 'unavailable', undefined, null, ''];
 const DAY = 86400000;
 const NBSP = '&nbsp;';
@@ -297,11 +298,12 @@ const perform = (service, target, data) => ({ action: 'perform-action', perform_
 const more = (entity) => ({ action: 'more-info', ...(entity ? { entity } : {}) });
 const go = (path) => ({ action: 'navigate', navigation_path: path });
 
-// ------------------------------------------------------------------------------------------------------------------- kinds
+// ------------------------------------------------------------------------------------------------------------------- views
 //
-// A kind returns the parts of a tile it knows. Anything written in the dashboard has priority over it.
+// A view returns the parts of a tile it knows. Anything written in the dashboard has priority over it.
+// Dashboards do not name views: they use one of the few KINDS below, which choose the view from the entity and from "show".
 
-const KINDS = {
+const VIEWS = {
   /** General tile: name, icon, value, strip. */
   tile: () => ({}),
 
@@ -515,6 +517,9 @@ const KINDS = {
     };
   },
 
+  /** Binary sensor: water leak, otherwise a window or a door. */
+  contact: (tile) => VIEWS[tile.r.attr(tile.c.entity, 'device_class') === 'moisture' ? 'leak' : 'opening'](tile),
+
   /** Water sensor; "automation" remembers the last alarm. */
   leak: ({ r, c }) => {
     const state = r.state(c.entity);
@@ -536,16 +541,12 @@ const KINDS = {
     return { value: on ? 'Zapnuto' : 'Vypnuto', round_icon: true, active: on, tap_action: { action: 'toggle' } };
   },
 
-  /** Low tile with an icon and a name that does something. */
-  action: () => ({ layout: 'row' }),
-
-  /** The same with a grey circle, a confirmation and a lock; "restricted" lets only the admin and access.users use it. */
-  service: ({ r, c, el }) => {
-    const on = c.entity.startsWith('switch.') && r.is(c.entity, 'on');
-    return {
-      layout: 'row', circle: on ? 'orange' : 'grey', restricted: true, lock: true,
-      tap_action: { ...(c.entity.startsWith('switch.') ? { action: 'toggle' } : perform('button.press', c.entity)), ...(c.confirm ? { confirmation: { text: c.confirm } } : {}) },
-    };
+  /** Low tile with an icon and a name that does something. "lock: true" lets only the admin and access.users press it. */
+  button: ({ r, c }) => {
+    const [domain] = (c.entity || '').split('.');
+    const action = { switch: { action: 'toggle' }, button: perform('button.press', c.entity), scene: perform('scene.turn_on', c.entity), script: perform('script.turn_on', c.entity) }[domain];
+    const on = domain === 'switch' && r.is(c.entity, 'on');
+    return { layout: 'row', tap_action: action, ...(c.lock ? { circle: on ? 'orange' : 'grey', restricted: true, lock: true } : {}) };
   },
 
   person: ({ r, s, c }) => ({
@@ -565,13 +566,14 @@ const KINDS = {
       label: `${upperFirst(dayName(from))} ${clock(from)}${clock(from) === clock(to) ? '' : ` – ${clock(to)}`}` };
   },
 
-  ink: ({ r, c }) => ({
-    name: 'Tiskárna – inkoust', icon: 'mdi:printer', plain_icon: true, layout: 'ink',
-    ink: (c.colors || []).map((color) => ({ ...color, value: r.num(color.entity) })),
+  /** General tile with columns, e.g. ink in a printer. */
+  levels: ({ r, c }) => ({
+    plain_icon: true, layout: 'levels',
+    levels: c.levels.map((color) => ({ ...color, value: r.num(color.entity) })),
   }),
 
   /** One device from the router ("…_uzel" sensor of AsusRouter). */
-  network_device: ({ r, s, c, el }) => {
+  network_device: ({ r, s, c }) => {
     const network = s.network;
     const node = r.get(c.entity);
     const base = c.entity.replace(/_uzel$/, '');
@@ -667,6 +669,56 @@ const KINDS = {
   },
 };
 
+// ------------------------------------------------------------------------------------------------------------------- kinds
+
+const ROOM_VIEWS = { activity: 'room', temperature: 'temperature', humidity: 'humidity', opening: 'opening', dehumidifier: 'timer_switch' };
+
+/** Kind → name of the view. It must not depend on states: Home Assistant asks for the size of a tile before it has any. */
+const KINDS = {
+  tile: (c) => (c.levels ? 'levels' : 'tile'),
+  room: (c) => {
+    const show = [].concat(c.show ?? 'activity');
+    if (show.length === 2 && show.includes('temperature') && show.includes('humidity')) {
+      return 'climate';
+    }
+    if (show.length !== 1 || !ROOM_VIEWS[show[0]]) {
+      throw new Error(`Pokoj neumí ukázat "${show.join(', ')}". Možnosti: ${Object.keys(ROOM_VIEWS).join(', ')}, nebo temperature a humidity dohromady.`);
+    }
+    return ROOM_VIEWS[show[0]];
+  },
+  device: (c) => {
+    const [domain] = (c.entity || '').split('.');
+    if (c.show === 'offline') {
+      return 'offline';
+    }
+    return c.timer ? 'timer_switch' : c.phase ? 'dryer' : { light: 'light', switch: 'light', input_boolean: 'mode', weather: 'weather', binary_sensor: 'contact' }[domain] || 'tile';
+  },
+  button: () => 'button',
+  media: (c) => (c.show === 'volume' || !c.entity?.startsWith('media_player.') ? 'volume' : 'media'),
+  network: (c) => (c.clients ? 'wifi_point' : 'network_device'),
+  person: () => 'person',
+  visit: () => 'visit',
+};
+
+/** Kinds from version 0.1, so that a dashboard written for it still works. */
+const OLD_KINDS = {
+  temperature: { kind: 'room', show: 'temperature' }, humidity: { kind: 'room', show: 'humidity' }, climate: { kind: 'room', show: ['temperature', 'humidity'] },
+  light: { kind: 'device' }, weather: { kind: 'device' }, dryer: { kind: 'device' }, leak: { kind: 'device' }, mode: { kind: 'device' }, offline: { kind: 'device', show: 'offline' },
+  action: { kind: 'button' }, service: { kind: 'button', lock: true }, volume: { kind: 'media', show: 'volume' }, network_device: { kind: 'network' }, wifi_point: { kind: 'network' },
+};
+const modernize = (original) => {
+  // The editor saves a list also for one value.
+  const config = Array.isArray(original.show) && original.show.length < 2 ? { ...original, show: original.show[0] } : original;
+  if (config.kind === 'opening' || config.kind === 'timer_switch') {
+    return { ...config, ...(config.room ? { kind: 'room', show: config.kind === 'opening' ? 'opening' : 'dehumidifier' } : { kind: 'device' }) };
+  }
+  if (config.kind === 'ink') {
+    const { colors, ...rest } = config;
+    return { name: 'Tiskárna – inkoust', icon: 'mdi:printer', ...rest, kind: 'tile', levels: colors || [] };
+  }
+  return OLD_KINDS[config.kind] ? { ...config, ...OLD_KINDS[config.kind] } : config;
+};
+
 /** Air purifier quality → number in a circle. */
 const airBadge = (state) => ({ excellent: { number: 1, color: 'green' }, good: { number: 2, color: 'light-green' }, moderate: { number: 3, color: 'orange' }, poor: { number: 4, color: 'red' } }[state] || null);
 
@@ -689,7 +741,7 @@ const trackerOf = (hass, entityId) => {
 
 // -------------------------------------------------------------------------------------------------------------------- tile
 
-const SIZES = { room: [6, 1], mode: [12, 2], timer_switch: [12, 2], dryer: [12, 2], media: [12, 3], volume: [12, 2], ink: [12, 3], action: [12, 1], service: [12, 1], visit: [6, 'auto'], network_device: [6, 'auto'], offline: [6, 'auto'] };
+const SIZES = { room: [6, 1], mode: [12, 2], timer_switch: [12, 2], dryer: [12, 2], media: [12, 3], volume: [12, 2], levels: [12, 3], button: [12, 1], visit: [6, 'auto'], network_device: [6, 'auto'], offline: [6, 'auto'] };
 
 const css = `
   :host { display: block; height: 100%; }
@@ -762,11 +814,11 @@ const css = `
   .lines div:first-child { font-size: 13px; line-height: 18px; color: var(--primary-text-color); }
   ha-card.offline { height: 88px; padding: 6px 0; }
   ha-card.offline .value { font-size: 22px; line-height: 1.1; }
-  .ink { flex: 1; display: flex; align-items: flex-end; gap: 10px; padding: 0 var(--pad) 10px; }
-  .ink > div { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; color: var(--secondary-text-color); }
-  .ink b { font-size: 18px; font-weight: 500; color: var(--primary-text-color); }
-  .ink .tank { width: 100%; height: 64px; border-radius: 8px; background: var(--divider-color); display: flex; align-items: flex-end; overflow: hidden; }
-  .ink .tank div { width: 100%; }
+  .levels { flex: 1; display: flex; align-items: flex-end; gap: 10px; padding: 0 var(--pad) 10px; }
+  .levels > div { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; color: var(--secondary-text-color); }
+  .levels b { font-size: 18px; font-weight: 500; color: var(--primary-text-color); }
+  .levels .tank { width: 100%; height: 64px; border-radius: 8px; background: var(--divider-color); display: flex; align-items: flex-end; overflow: hidden; }
+  .levels .tank div { width: 100%; }
   .error { padding: 0 var(--pad) 10px; font-size: 13px; color: var(--error-color); }
 `;
 
@@ -789,10 +841,11 @@ class DomovTile extends HTMLElement {
   }
 
   setConfig(config) {
-    if (config.kind && !KINDS[config.kind]) {
+    if (config.kind && !KINDS[modernize(config).kind]) {
       throw new Error(`Neznámý druh dlaždice "${config.kind}". Možnosti: ${Object.keys(KINDS).join(', ')}`);
     }
-    this.config = config;
+    this.config = modernize(config);
+    this.view = KINDS[this.config.kind || 'tile'](this.config);
     this.html = null;
     this.refresh(true);
   }
@@ -825,11 +878,11 @@ class DomovTile extends HTMLElement {
     this.seconds = 0;
   }
 
-  /** Size on the 12-column grid. Home Assistant asks before the tile gets any state, so it depends only on the kind. */
+  /** Size on the 12-column grid. Home Assistant asks before the tile gets any state, so it depends only on the view. */
   size() {
-    const { kind, columns, rows, volume } = this.config;
-    const [defaultColumns, defaultRows] = SIZES[kind] || [6, 2];
-    return { columns: columns || defaultColumns, rows: rows || (kind === 'media' && volume ? 4 : defaultRows) };
+    const { columns, rows, volume } = this.config;
+    const [defaultColumns, defaultRows] = SIZES[this.view] || [6, 2];
+    return { columns: columns || defaultColumns, rows: rows || (this.view === 'media' && volume ? 4 : defaultRows) };
   }
 
   getCardSize() {
@@ -852,7 +905,7 @@ class DomovTile extends HTMLElement {
       return { buttons: [], controls: [], accent: s.tiles.warning_colors, tap_action: { action: 'none' }, evaluator: new Evaluator(c, r, this), name: store.loaded ? c.name || c.room : '',
         ...(store.loaded ? { value: '?', label: `Pokoj „${escapeHtml(c.room)}“ není v domov.yaml`, color: 'red' } : { color: 'grey' }) };
     }
-    const base = KINDS[c.kind || 'tile']({ c, s, r, room, key: c.room, el: this });
+    const base = VIEWS[this.view]({ c, s, r, room, key: c.room });
     const entity = c.entity || base.entity;
     const e = new Evaluator({ ...c, entity }, r, this);
     if (entity) {
@@ -880,7 +933,7 @@ class DomovTile extends HTMLElement {
     if (c.value !== undefined) {
       model.value = e.text(c.value, extra);
     } else if (model.value === undefined && entity) {
-      model.value = e.text(c.kind && c.kind !== 'tile' ? '' : '{}');
+      model.value = e.text(this.view === 'tile' ? '{}' : '');
     }
     if (typeof model.value === 'string' && model.value.startsWith('?')) {
       model.value = '?';
@@ -913,6 +966,9 @@ class DomovTile extends HTMLElement {
       };
     }
     model.tap_action = c.tap_action || model.tap_action || (entity ? more() : { action: 'none' });
+    if (c.confirm) {
+      model.tap_action = { ...model.tap_action, confirmation: { text: c.confirm } };
+    }
     model.icon_tap_action = c.icon_tap_action || model.icon_tap_action;
     model.evaluator = e;
     return model;
@@ -983,8 +1039,8 @@ class DomovTile extends HTMLElement {
     if (m.layout === 'offline') {
       return `${open('offline')}${head}${body}</ha-card>`;
     }
-    if (m.layout === 'ink') {
-      return `${open('')}${head}<div class="ink">${m.ink.map((i) => `<div><b>${isNaN(i.value) ? '?' : `${Math.round(i.value)} %`}</b><div class="tank"><div style="height:${isNaN(i.value) ? 0 : Math.max(0, Math.min(100, i.value))}%;background:${escapeHtml(i.color)}"></div></div>${escapeHtml(i.name)}</div>`).join('')}</div></ha-card>`;
+    if (m.layout === 'levels') {
+      return `${open('')}${head}<div class="levels">${m.levels.map((i) => `<div><b>${isNaN(i.value) ? '?' : `${Math.round(i.value)} %`}</b><div class="tank"><div style="height:${isNaN(i.value) ? 0 : Math.max(0, Math.min(100, i.value))}%;background:${escapeHtml(i.color)}"></div></div>${escapeHtml(i.name)}</div>`).join('')}</div></ha-card>`;
     }
     const corner = m.corner ? `<div class="corner">${m.corner}</div>` : '';
     const row = m.volume_row ? `<div class="volume"><div class="controls">${m.volume_row.before.map((b, i) => button(b, i, 'before')).join('')}</div>${this.slider(m.volume_row.slider, 'volume', 'big-slider')}<div class="controls">${m.volume_row.after.map((b, i) => button(b, i, 'after')).join('')}</div></div>` : '';
@@ -1122,15 +1178,18 @@ class DomovTile extends HTMLElement {
 // ------------------------------------------------------------------------------------------------------------------ editor
 
 const KIND_NAMES = {
-  tile: 'Obecná dlaždice', light: 'Světlo', opening: 'Okno nebo dveře', temperature: 'Teplota v pokoji', humidity: 'Vlhkost v pokoji', climate: 'Teplota a vlhkost pokoje', room: 'Pokoj na úvodní stránce', weather: 'Venku',
-  timer_switch: 'Zásuvka s časovačem', dryer: 'Sušička', leak: 'Únik vody', mode: 'Režim domu', action: 'Tlačítko', service: 'Tlačítko s potvrzením a zámkem', person: 'Kdo je doma', visit: 'Snímek z kamery',
-  ink: 'Inkoust v tiskárně', network_device: 'Zařízení v síti', wifi_point: 'Wi-Fi bod', offline: 'Zařízení, které neodpovídá', media: 'Přehrávač', volume: 'Hlasitost',
+  tile: 'Obecná dlaždice', room: 'Pokoj', device: 'Zařízení', button: 'Tlačítko', media: 'Přehrávač a hlasitost', network: 'Síť', person: 'Kdo je doma', visit: 'Snímek z kamery',
+};
+const SHOW_NAMES = {
+  activity: 'Pokoj: co se v něm děje', temperature: 'Pokoj: teplota', humidity: 'Pokoj: vlhkost', opening: 'Pokoj: okno nebo dveře', dehumidifier: 'Pokoj: odvlhčovač s časovačem',
+  volume: 'Přehrávač: jen hlasitost', offline: 'Zařízení: neodpovídá',
 };
 const LABELS = {
-  kind: 'Druh', room: 'Pokoj', entity: 'Entita', name: 'Název', icon: 'Ikona', value: 'Hodnota', unit: 'Jednotka (malá)', label: 'Text v pruhu', color: 'Barva', bar: 'Naplnění pruhu',
+  kind: 'Druh', show: 'Co ukázat', confirm: 'Zeptat se před provedením', lock: 'Jen pro správce a vybrané', room: 'Pokoj', entity: 'Entita', name: 'Název', icon: 'Ikona', value: 'Hodnota', unit: 'Jednotka (malá)', label: 'Text v pruhu', color: 'Barva', bar: 'Naplnění pruhu',
   place: 'Místo', strip: 'Pruh', tap_action: 'Po klepnutí', icon_tap_action: 'Po klepnutí na ikonu', warning: 'Text při upozornění',
 };
 const HELP = {
+  kind: 'Zařízení se pozná samo podle entity: světlo, zásuvka, čidlo okna nebo vody, režim, počasí.', show: 'Teplotu a vlhkost jde ukázat i dohromady.',
   room: 'Pokoje jsou v souboru domov.yaml.', value: 'Třeba {} pro stav, {sensor.x|1} pro číslo na jedno desetinné místo, {sensor.x|when} pro den a čas.',
   color: 'Název barvy, nebo pravidla. První, které platí, vyhraje.', bar: 'Entita s procenty, nebo {entity, max}.', strip: 'Kdy se má pruh dole ukázat.',
 };
@@ -1141,6 +1200,7 @@ function editorForm() {
     schema: [
       { name: 'kind', selector: { select: { mode: 'dropdown', options: Object.entries(KIND_NAMES).map(([value, label]) => ({ value, label })) } } },
       { name: 'room', selector: { select: { mode: 'dropdown', options: rooms } } },
+      { name: 'show', selector: { select: { multiple: true, mode: 'dropdown', options: Object.entries(SHOW_NAMES).map(([value, label]) => ({ value, label })) } } },
       { name: 'entity', selector: { entity: {} } },
       { type: 'grid', name: '', schema: [{ name: 'name', selector: { text: {} } }, { name: 'icon', selector: { icon: {} } }, { name: 'value', selector: { text: {} } }, { name: 'unit', selector: { text: {} } }] },
       { name: 'label', selector: { text: {} } },
@@ -1148,6 +1208,7 @@ function editorForm() {
       { name: 'color', selector: { object: {} } },
       { name: 'bar', selector: { object: {} } },
       { name: 'tap_action', selector: { ui_action: {} } },
+      { type: 'grid', name: '', schema: [{ name: 'confirm', selector: { text: {} } }, { name: 'lock', selector: { boolean: {} } }] },
     ],
     computeLabel: (field) => LABELS[field.name] || field.name,
     computeHelper: (field) => HELP[field.name],

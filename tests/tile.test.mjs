@@ -56,15 +56,15 @@ test('colour rules: first match wins, default only with a known value', () => {
 
 test('rooms come from the settings', () => {
   const states = { 'sensor.t': '19.84', 'sensor.h': '61.2', 'sensor.status': '-1', 'sensor.mold': 'Vysoká – vyvětrej', 'sensor.today': ['x', { bedroom: '18 – 21' }], 'binary_sensor.window': 'off' };
-  const t = tile({ kind: 'temperature', room: 'bedroom' }, states).model;
+  const t = tile({ kind: 'room', room: 'bedroom', show: 'temperature' }, states).model;
   assert.deepEqual([t.value, t.unit, t.color, t.label], ['19,8', '°C', 'orange', 'Mírně chladno']);
-  assert.equal(tile({ kind: 'climate', room: 'bedroom' }, states).model.label, 'Vyvětrej: vlhko');
-  assert.equal(tile({ kind: 'climate', room: 'bedroom' }, { ...states, 'binary_sensor.window': 'on' }).model.label, 'Okno otevřené');
-  assert.match(tile({ kind: 'climate', room: 'attic' }, states).model.label, /není v domov.yaml/);
+  assert.equal(tile({ kind: 'room', show: ['temperature', 'humidity'], room: 'bedroom' }, states).model.label, 'Vyvětrej: vlhko');
+  assert.equal(tile({ kind: 'room', show: ['temperature', 'humidity'], room: 'bedroom' }, { ...states, 'binary_sensor.window': 'on' }).model.label, 'Okno otevřené');
+  assert.match(tile({ kind: 'room', show: ['temperature', 'humidity'], room: 'attic' }, states).model.label, /není v domov.yaml/);
 });
 
 test('locked buttons', () => {
-  const config = { kind: 'service', entity: 'button.restart', confirm: 'Opravdu?' };
+  const config = { kind: 'button', entity: 'button.restart', lock: true, confirm: 'Opravdu?' };
   const press = (user) => {
     const el = tile(config, { 'button.restart': 'unknown' }, user);
     el.events = [];
@@ -87,4 +87,29 @@ test('an error in one tile does not break it', () => {
 test('red always colours the whole tile, also when the tint has its own rule', () => {
   const el = tile({ entity: 'sensor.a', color: { error: 'red' }, tint: { state: 'busy' } }, { 'sensor.a': 'error' });
   assert.match(el.html, /background-color:color-mix\(in srgb, var\(--red-color\) 18%/);
+});
+
+test('a device is recognised by its entity', () => {
+  const view = (config) => tile({ kind: 'device', ...config }, { 'binary_sensor.w': ['off', { device_class: 'moisture' }], 'binary_sensor.d': ['off', { device_class: 'window' }] });
+  assert.equal(view({ entity: 'light.a' }).view, 'light');
+  assert.equal(view({ entity: 'switch.a', timer: 'timer.a' }).view, 'timer_switch');
+  assert.equal(view({ entity: 'input_boolean.a' }).view, 'mode');
+  assert.equal(view({ entity: 'binary_sensor.w' }).model.value, 'Sucho');
+  assert.equal(view({ entity: 'binary_sensor.d' }).model.value, 'Zavřené');
+  assert.equal(view({ entity: 'sensor.a' }).view, 'tile');
+});
+
+test('a room says what it can show', () => {
+  assert.throws(() => tile({ kind: 'room', room: 'bedroom', show: 'pressure' }, {}), /Možnosti: activity, temperature/);
+  assert.throws(() => tile({ kind: 'room', room: 'bedroom', show: ['opening', 'temperature'] }, {}), /neumí ukázat/);
+  assert.equal(tile({ kind: 'room', room: 'bedroom', show: ['humidity'] }, {}).view, 'humidity');
+});
+
+test('kinds from version 0.1 still work', () => {
+  const now = (config) => { const el = tile(config, {}); return [el.config.kind, el.view]; };
+  assert.deepEqual(now({ kind: 'climate', room: 'bedroom' }), ['room', 'climate']);
+  assert.deepEqual(now({ kind: 'timer_switch', room: 'bedroom' }), ['room', 'timer_switch']);
+  assert.deepEqual(now({ kind: 'service', entity: 'button.a' }), ['button', 'button']);
+  assert.deepEqual(now({ kind: 'ink', colors: [] }), ['tile', 'levels']);
+  assert.deepEqual(now({ kind: 'offline', entity: 'light.a' }), ['device', 'offline']);
 });

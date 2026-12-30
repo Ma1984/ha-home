@@ -68,7 +68,7 @@ access:
   users: []
   message: Tohle může jen správce.
 
-# Pokoje. Dlaždice pak stačí "kind: temperature" a "room: loznice".
+# Pokoje. V dlaždici pak stačí "kind: room", "room: loznice" a "show: temperature".
 rooms: {}
 #  loznice:
 #    name: Ložnice
