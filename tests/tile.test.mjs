@@ -309,6 +309,16 @@ test('tiles of the whole house', () => {
   assert.deepEqual([of('temperature').value.replace(/<[^>]*>/g, ''), of('temperature').label, of('temperature').color], ['20,0°', 'Vlhkost 50 %', 'grey']);
 });
 
+test('a television says its source', async () => {
+  const hass = house({ rooms: {} });
+  hass.entities = { ...hass.entities, 'media_player.tv': { entity_id: 'media_player.tv', area_id: 'hall' } };
+  const at = (state, attributes = {}) => ({ entity_id: 'media_player.tv', state, attributes: { friendly_name: 'Hala - Televize', device_class: 'tv', ...attributes } });
+  hass.states = { ...hass.states, 'media_player.tv': at('on', { source: 'Netflix' }) };
+  const [card] = (await section('house').generate({ show: 'media' }, hass)).cards;
+  const of = (state, attributes) => tile(card, { 'media_player.tv': [state, at(state, attributes).attributes] }).model;
+  assert.deepEqual([of('on', { source: 'Netflix' }).value, of('on').value, of('off').value, of('off').color, of('unavailable').value], ['Netflix', 'Zapnutá', 'Vypnutá', 'grey', 'Nedostupná']);
+});
+
 test('times of a window come from the sensor of Domov', () => {
   const at = (minutes) => new Date(Date.now() - minutes * 6e4).toISOString();
   const settings = { rooms: { hall: { name: 'Hala', opening: { entity: 'binary_sensor.w' }, opening_times: 'sensor.w' } } };

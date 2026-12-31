@@ -2505,15 +2505,24 @@ const HOUSE_SECTIONS = {
 
   dehumidifiers: ({ rooms }) => rooms.filter(([, room]) => room.dehumidifier).map(([key, room]) => ({ type: 'custom:domov-room', room: key, show: 'dehumidifier', name: [room.dehumidifier.name, room.name].filter(Boolean).join(' – ') })),
 
-  /** A player that plays has all buttons, the others are only a low tile. */
+  /** A television says what it is switched to and has a volume. Other players have all buttons when they play and are only a tile otherwise. */
   media: ({ hass, rooms }) => rooms.flatMap(([, room]) => (room.players || []).flatMap((entity) => {
     const name = shortName(hass, entity) || room.name;
-    const tv = hass.states[entity].attributes.device_class === 'tv';
-    const active = tv ? ['on', 'playing', 'paused', 'idle', 'buffering'] : ['playing', 'paused', 'buffering'];
+    const size = { grid_options: { columns: 12, rows: 2 } };
+    if (hass.states[entity].attributes.device_class === 'tv') {
+      const off = ['off', 'standby', 'unavailable', 'unknown'];
+      return [
+        { type: 'custom:domov-tile', entity, name, icon: 'mdi:television', value: [{ state: 'unavailable', text: 'Nedostupná' }, { state: off, text: 'Vypnutá' }, { entity: '.source', known: true, text: '{.source}' }, 'Zapnutá'],
+          label: [{ entity: '.media_title', known: true, text: '{.media_title}' }, room.name], color: [{ state: off, color: 'grey' }, 'blue'], accent: ['blue'], tint: { not: off },
+          controls: [{ icon: 'mdi:power', active: { not: off }, tap_action: perform('media_player.toggle', entity) }], ...size },
+        { type: 'custom:domov-media', entity, show: 'volume', place: name, visibility: [{ condition: 'state', entity, state_not: off }] },
+      ];
+    }
+    const active = ['playing', 'paused', 'buffering'];
     return [
       { type: 'custom:domov-media', entity, place: name, volume: true, visibility: [{ condition: 'state', entity, state: active }] },
-      { type: 'custom:domov-tile', entity, name, icon: tv ? 'mdi:television' : 'mdi:speaker', value: { off: 'Vypnuto', standby: 'Vypnuto', unavailable: 'Nedostupné', default: 'Nic nehraje' }, label: room.name, color: 'grey',
-        ...(tv ? { controls: [{ icon: 'mdi:power', tap_action: perform('media_player.toggle', entity) }] } : {}), grid_options: { columns: 12, rows: 2 }, visibility: [{ condition: 'state', entity, state_not: active }] },
+      { type: 'custom:domov-tile', entity, name, icon: 'mdi:speaker', value: { off: 'Vypnuto', standby: 'Vypnuto', unavailable: 'Nedostupné', default: 'Nic nehraje' }, label: room.name, color: 'grey', ...size,
+        visibility: [{ condition: 'state', entity, state_not: active }] },
     ];
   })),
 };
