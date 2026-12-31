@@ -99,7 +99,7 @@ Ve výběru karet jsou pod názvem „Domov – …“. Když tam vyberete entit
 | `domov-device` | zařízení, pozná se podle entity | `entity`, `place` |
 | `domov-button` | nízké tlačítko | `entity` nebo `tap_action`, `confirm`, `lock` |
 | `domov-media` | přehrávač nebo jen hlasitost | `entity`, `show`, `place`, `volume` |
-| `domov-network` | zařízení v síti (`device_tracker` nebo AsusRouter), Wi-Fi bod, jeho připojení | `entity`, `show` |
+| `domov-network` | zařízení v síti (`device_tracker` nebo AsusRouter), Wi-Fi bod, jeho připojení, neznámá zařízení s políčkem na jméno | `entity`, `show` |
 | `domov-people` | kdo je doma | `people` |
 | `domov-camera` | obrázek `image` nebo `camera`, návštěva z Frigate | `entity`, `index` |
 | `domov-tile` | cokoli jiného s vlastním textem a barvou | `entity`, `value`, `label`, `color` |

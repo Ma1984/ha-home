@@ -315,3 +315,13 @@ test('a graph knows its colour and range from the sensor', async () => {
   assert.deepEqual([made.length, made[0].type, made[0].title], [1, 'history-graph', 'Teplota – posledních 24 hodin']);
   assert.throws(() => el.setConfig({ type: 'custom:domov-graph', entity: 'teplota' }), /není/);
 });
+
+test('unknown devices in the network', () => {
+  const at = (attributes, hass = {}) => tile({ type: 'custom:domov-network', show: 'unknown', entity: 'sensor.net', script: 'script.name' }, { 'sensor.net': ['Pozor', attributes] }, undefined, hass);
+  const phone = { tracker: 'device_tracker.a', jmeno: 'iPhone', mac: 'AA:BB:CC:DD:EE:FF', ip: '10.0.0.7' };
+  assert.deepEqual([at({}).model.value, at({}).model.naming], ['Žádná', null]);
+  const fresh = at({ nova: ['Watch'] }).model;
+  assert.deepEqual([fresh.value, fresh.label, fresh.color, fresh.controls[0].tap_action.data.potvrdit], ['1', 'Nová: Watch', 'orange', true].map((x) => (x === '1' ? 1 : x)));
+  assert.match(at({ bez_jmena: [phone] }).html, /<option value="iPhone · EE:FF">iPhone · 10\.0\.0\.7</);
+  assert.equal(at({ bez_jmena: [phone] }, { entities: { 'device_tracker.a': { device_id: 'd' } }, devices: { d: { name_by_user: 'Eli' } } }).model.value, 'Žádná');
+});

@@ -13,7 +13,7 @@
  *   humidity: sensor.bedroom_humidity
  */
 
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
 const BAD = ['unknown', 'unavailable', undefined, null, ''];
 const DAY = 86400000;
 const NBSP = '&nbsp;';
@@ -962,7 +962,7 @@ const VIEWS = {
     const signal = parseFloat(r.state(`${base}_signal`));
     const tracker = plain ? c.entity : trackerOf(r.hass, c.entity);
     const info = tracker ? r.get(tracker)?.attributes || {} : {};
-    const unnamed = !!info.ip && (r.state(network.unnamed) || '').includes(`(${info.ip})`);
+    const unnamed = !!info.ip && (r.attr(network.unnamed, 'bez_jmena') || []).some(({ ip }) => ip === info.ip);
     let name = (node?.attributes.friendly_name || c.entity).replace(/ Uzel$/, '');
     for (const [pattern, replacement] of network.rename || []) {
       name = name.replace(new RegExp(pattern, 'i'), replacement);
@@ -975,6 +975,21 @@ const VIEWS = {
     return {
       layout: 'device', name: escapeHtml(first), subtitle: escapeHtml(rest.join(' ').replace(/-/g, ' ')), icon: icon ? icon[1] : 'mdi:devices', color: unnamed ? 'orange' : 'grey',
       lines: [`${wifi}${connection === 'wired' || isNaN(signal) ? '' : ` · ${String(Math.round(signal)).replace('-', '−')} dBm`}`, info.ip || 'Bez IP', info.mac ? info.mac.toUpperCase() : 'Bez MAC'],
+    };
+  },
+
+  /** Devices that nobody named yet and new ones. The entity has them in the attributes "bez_jmena" and "nova", the script saves the name or confirms the new ones. */
+  unknown_devices: ({ r, c }) => {
+    const known = !BAD.includes(r.state(c.entity) ?? 'unknown');
+    const named = (tracker) => r.hass.devices?.[r.hass.entities?.[tracker]?.device_id]?.name_by_user;
+    const unnamed = (r.attr(c.entity, 'bez_jmena') || []).filter(({ tracker }) => !named(tracker));
+    const fresh = r.attr(c.entity, 'nova') || [];
+    const all = unnamed.length + fresh.length;
+    return {
+      name: 'Neznámá zařízení', icon: 'mdi:lan-pending', value: !known ? '?' : all || 'Žádná', color: all ? 'orange' : 'grey', strip: 'warning',
+      label: fresh.length ? `Nová: ${escapeHtml(fresh.join(', '))}` : all ? 'Dej mu jméno a přestane upozorňovat' : NBSP,
+      controls: fresh.length && !unnamed.length ? [{ name: 'Známe', wide: true, tap_action: perform(c.script, undefined, { potvrdit: true }) }] : [], tap_action: { action: 'none' },
+      tall: true, naming: unnamed.length ? unnamed.map(({ jmeno, mac, ip }) => ({ id: `${jmeno} · ${mac.slice(-5)}`, text: `${jmeno.includes(':') ? 'Zařízení' : jmeno} · ${ip || mac.slice(-5)}` })) : null,
     };
   },
 
@@ -1092,7 +1107,7 @@ const KINDS = {
   },
   button: () => 'button',
   media: (c) => oneOf(c.show ?? (c.entity?.startsWith('media_player.') ? 'player' : 'volume'), { player: 'media', volume: 'volume' }),
-  network: (c) => oneOf(c.show ?? (c.clients ? 'point' : 'device'), { device: 'network_device', point: 'wifi_point', link: 'link' }),
+  network: (c) => oneOf(c.show ?? (c.clients ? 'point' : 'device'), { device: 'network_device', point: 'wifi_point', link: 'link', unknown: 'unknown_devices' }),
   person: () => 'person',
   visit: () => 'visit',
 };
@@ -1157,6 +1172,11 @@ const css = `
   .controls { display: flex; gap: 8px; align-items: center; }
   .controls button { width: 44px; height: 44px; border-radius: 12px; font-size: 14px; white-space: nowrap; }
   .controls button.wide { width: 62px; }
+  .naming { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 14px 12px; cursor: default; }
+  ha-card.tall { min-height: 120px; }
+  .naming select, .naming input { flex: 1 1 100%; box-sizing: border-box; min-width: 0; height: 44px; padding: 0 12px; border: 0; border-radius: 12px; background: var(--secondary-background-color); color: var(--primary-text-color); font: 16px var(--ha-font-family-body, inherit); }
+  .naming button { flex: 1; height: 44px; border: 0; border-radius: 12px; background: color-mix(in srgb, var(--primary-text-color) 10%, transparent); color: var(--primary-text-color); font: 500 14px var(--ha-font-family-body, inherit); cursor: pointer; }
+  .naming button:disabled { opacity: 0.5; }
   .controls button.round { border-radius: 50%; }
   .controls button ha-icon { --mdc-icon-size: 22px; }
   .with-controls { position: absolute; right: var(--pad); top: 10px; bottom: var(--strip-height); display: flex; align-items: center; }
@@ -1401,7 +1421,8 @@ class DomovTile extends HTMLElement {
       this.seconds = seconds;
       this.timer = seconds ? setInterval(() => this.refresh(), seconds * 1000) : null;
     }
-    if (html !== this.html && !this.dragging) {
+    // A half written name must not be lost when something else changes.
+    if (html !== this.html && !this.dragging && !this.shadowRoot.querySelector('.naming input')?.value) {
       this.html = html;
       this.shadowRoot.innerHTML = `<style>${css}</style>${html}`;
       this.bind();
@@ -1458,8 +1479,12 @@ class DomovTile extends HTMLElement {
       return `${open('')}${head}${body}${meta}${corner}${controls}${row}${progress}${buttons}</ha-card>`;
     }
     const controls = m.controls.length ? `<div class="with-controls"><div class="controls">${m.controls.map((b, i) => button(b, i, 'controls')).join('')}</div></div>` : '';
+    if (m.naming) {
+      const options = m.naming.map(({ id, text }) => `<option value="${escapeHtml(id)}">${escapeHtml(text)}</option>`).join('');
+      return `${open('tall')}${head}${body}<div class="naming"><select aria-label="Které zařízení">${options}</select><input type="text" maxlength="40" placeholder="Jméno, třeba Elenka - iPad" aria-label="Jméno"><button type="button" data-save>Uložit</button></div>${this.strip(m, t)}</ha-card>`;
+    }
     const round = m.round_icon ? `<div class="with-controls"><div class="round" style="background:${m.active ? 'var(--blue-color)' : mix('primary-text', 8)}">${icon(m.icon, m.active ? '#ffffff' : 'var(--secondary-text-color)')}</div></div>` : '';
-    return `${open('')}${head}${body}${controls}${round}${m.slider ? this.slider(m.slider, 'strip', 'strip-slider') : ''}${this.strip(m, t, locked)}</ha-card>`;
+    return `${open(m.tall ? 'tall' : '')}${head}${body}${controls}${round}${m.slider ? this.slider(m.slider, 'strip', 'strip-slider') : ''}${this.strip(m, t, locked)}</ha-card>`;
   }
 
   strip(m, t, locked = '') {
@@ -1531,12 +1556,36 @@ class DomovTile extends HTMLElement {
     });
     on('[data-icon]', () => this.run(this.model.icon_tap_action, this.model.restricted));
     on('[data-person]', (node) => this.run(more(this.model.people[node.dataset.person].entity)));
-    on('button', (node) => {
+    on('[data-save]', () => this.saveName());
+    on('.naming', () => {});
+    on('button:not([data-save])', (node) => {
       const { group, index } = node.dataset;
       const source = ['before', 'after'].includes(group) ? this.model.volume_row[group] : this.model[group];
       this.run(source[index].tap_action);
     });
     root.querySelectorAll('[data-slider]').forEach((node) => this.bindSlider(node, { strip: m.slider, inline: m.inline_slider, volume: m.volume_row?.slider }[node.dataset.slider]));
+  }
+
+  /** Hands the name over to the script. Only a script may do it, renaming a device needs an administrator. */
+  async saveName() {
+    const [device, input, save] = ['select', 'input', 'button'].map((tag) => this.shadowRoot.querySelector(`.naming ${tag}`));
+    const toast = (message) => this.dispatchEvent(new CustomEvent('hass-notification', { detail: { message }, bubbles: true, composed: true }));
+    const name = input.value.trim();
+    if (name.length < 2) {
+      toast('Nejdřív napiš jméno');
+      input.focus();
+      return;
+    }
+    save.disabled = true;
+    try {
+      const [domain, service] = this.config.script.split('.');
+      const answer = await this.reader.hass.callService(domain, service, { jmeno: name, zarizeni: device.value }, undefined, true, true);
+      toast(answer?.response?.zprava || 'Chvilku počkej, ukládá se předchozí jméno');
+      input.value = answer?.response?.ok ? '' : input.value;
+    } finally {
+      save.disabled = false;
+      this.refresh();
+    }
   }
 
   /** Horizontal drag changes the value, vertical movement scrolls the page (touch-action: pan-y). */
@@ -1661,9 +1710,9 @@ const CARDS = {
     suggest: (hass, id) => (domainOf(id) === 'media_player' ? [{ label: 'Přehrávač', config: { entity: id, volume: true } }, { label: 'Jen hlasitost', config: { entity: id, show: 'volume' } }] : null),
   },
   'domov-network': {
-    kind: 'network', name: 'Síť', description: 'Zařízení v síti (device_tracker), Wi-Fi bod nebo jeho připojení.', fields: ['entity', 'show', 'clients', 'link', 'key', 'optional'],
-    form: () => [entity('entity'), select('show', { device: 'Zařízení v síti', point: 'Wi-Fi bod', link: 'Přes co je bod připojený' }), { ...NAMING, ...only('show', 'point', 'link') },
-      { ...entity('clients', 'sensor'), ...only('show', 'point') }, flag('optional', only('show', 'point')), { ...entity('link', 'sensor'), ...only('show', 'point') }, { ...text('key'), ...only('show', 'point', 'link') }, TAP],
+    kind: 'network', name: 'Síť', description: 'Zařízení v síti (device_tracker), Wi-Fi bod nebo jeho připojení.', fields: ['entity', 'show', 'clients', 'link', 'key', 'optional', 'script'],
+    form: () => [entity('entity'), select('show', { device: 'Zařízení v síti', point: 'Wi-Fi bod', link: 'Přes co je bod připojený', unknown: 'Neznámá zařízení' }), { ...NAMING, ...only('show', 'point', 'link') },
+      { ...entity('clients', 'sensor'), ...only('show', 'point') }, flag('optional', only('show', 'point')), { ...entity('link', 'sensor'), ...only('show', 'point') }, { ...text('key'), ...only('show', 'point', 'link') }, { ...entity('script', 'script'), ...only('show', 'unknown') }, TAP],
     stub: (hass, all) => ({ entity: all.find((id) => id.endsWith('_uzel')) || all.find((id) => id.startsWith('device_tracker.')), show: 'device' }),
     suggest: (hass, id) => (NETWORK_ENTITY.test(id) ? [{ config: { entity: id, show: 'device' } }] : null),
   },
@@ -1694,7 +1743,7 @@ const CARDS = {
 const LABELS = {
   temperature: 'Teplota', humidity: 'Vlhkost', pollution: 'Znečištění vzduchu', opening: 'Okna a dveře', steam: 'Vaří se tu nebo sprchuje', entities: 'Zařízení', minutes: 'Tlačítka s minutami', connected: 'Spotřebič je připojený', empty_water: 'Má nádobu na vodu', show: 'Co ukázat', entity: 'Entita', name: 'Název', icon: 'Ikona', place: 'Místo', value: 'Hodnota', unit: 'Jednotka (malá)', label: 'Text v pruhu', color: 'Barva', bar: 'Naplnění pruhu', strip: 'Pruh',
   tap_action: 'Po klepnutí', confirm: 'Zeptat se před provedením', lock: 'Jen pro správce a vybrané', volume: 'Přidat hlasitost', max: 'Největší hlasitost', power: 'Senzor příkonu',
-  phase: 'Fáze cyklu', end: 'Konec', program: 'Program', last: 'Naposledy skončila', clients: 'Počet zařízení', optional: 'Smí být vypnutý', link: 'Senzor s propojením bodů',
+  phase: 'Fáze cyklu', end: 'Konec', program: 'Program', last: 'Naposledy skončila', clients: 'Počet zařízení', optional: 'Smí být vypnutý', script: 'Skript, který jméno uloží', link: 'Senzor s propojením bodů',
   hours: 'Kolik hodin', key: 'Klíč bodu v senzoru', people: 'Lidé', index: 'Kolikátá návštěva',
 };
 const HELP = {
@@ -1721,7 +1770,7 @@ const ICON = /^[a-z][a-z0-9_-]*:[a-z0-9_-]+$/;
 const USED_BY = {
   slider: ['light'], power: ['timer_switch'], connected: ['timer_switch'], minutes: ['timer_switch'], empty_water: ['timer_switch'],
   door: ['contact'], phase: ['appliance'], end: ['appliance'], program: ['appliance'], last: ['appliance'], air_quality: ['weather'],
-  volume: ['media'], min: ['volume'], max: ['volume'], step: ['volume'], place: ['light', 'media', 'volume'], clients: ['wifi_point'], optional: ['wifi_point'], link: ['wifi_point'], key: ['wifi_point', 'link'],
+  volume: ['media'], min: ['volume'], max: ['volume'], step: ['volume'], place: ['light', 'media', 'volume'], clients: ['wifi_point'], script: ['unknown_devices'], optional: ['wifi_point'], link: ['wifi_point'], key: ['wifi_point', 'link'],
 };
 
 /** The most similar word, if there is any close enough to be a typo. Swapped neighbouring letters count as one mistake. */
@@ -2179,7 +2228,7 @@ const FIELDS = {
   steam: (check, value, where) => (check.card.kind === 'climate' ? yesNoField : entitiesField('sensor'))(check, value, where),
   key: wordField, confirm: wordField, restricted_message: wordField,
   show: (check, value, where) => {
-    const options = { climate: Object.keys(CLIMATE_SHOWS), house: Object.keys(HOUSE_SHOWS), device: ['offline'], media: ['player', 'volume'], network: ['device', 'point', 'link'] }[check.card.kind];
+    const options = { climate: Object.keys(CLIMATE_SHOWS), house: Object.keys(HOUSE_SHOWS), device: ['offline'], media: ['player', 'volume'], network: ['device', 'point', 'link', 'unknown'] }[check.card.kind];
     [].concat(value).forEach((item) => check.known(item, options, where));
     KINDS[check.card.kind](check.config);
   },
@@ -2187,7 +2236,7 @@ const FIELDS = {
   slider: yesNoField, empty_water: yesNoField, door: yesNoField, optional: yesNoField, lock: yesNoField, volume: yesNoField,
   power: entityField('sensor'), connected: entityField('binary_sensor'), phase: entityField('sensor', 'select'),
   end: entityField('sensor', 'input_datetime'), program: entityField('sensor', 'select', 'input_select'), last: entityField('sensor', 'input_datetime'), air_quality: entityField('sensor'),
-  clients: entityField('sensor'), link: entityField('sensor'), source: entityField('sensor'),
+  clients: entityField('sensor'), script: entityField('script'), link: entityField('sensor'), source: entityField('sensor'),
   minutes: (check, value, where) => check.list(value, where).forEach((item) => check.number(Number(item), where, 1, 1440, true)),
   min: numberField(-1e6, 1e6), max: numberField(-1e6, 1e6), step: numberField(0.01, 1e6), index: numberField(0, 100, true),
   accent: (check, value, where) => check.list(value, where).forEach((item) => check.known(item, COLORS, where)),
