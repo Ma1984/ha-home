@@ -42,7 +42,7 @@ okno a světla. Do `domov.yaml` patří jen to, co oblast neumí. Položka `area
 rooms:
   loznice:
     area: loznice
-    page: /dashboard-domov/loznice     # kam vede klepnutí
+    page: /dashboard-domov/loznice     # kam vede klepnutí; s nastaveným `dashboard` není potřeba
     dehumidifier:
       entity: switch.loznice_odvlhcovac
       timer: timer.loznice_odvlhcovac

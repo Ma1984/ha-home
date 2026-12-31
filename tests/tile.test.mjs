@@ -344,3 +344,12 @@ test('fan, thermostat and mower', () => {
   assert.deepEqual([thermostat.value, thermostat.label, thermostat.icon, thermostat.controls[1].tap_action.data.temperature], ['18,9', 'Topí na 19,0 °C', 'mdi:fire', 19.5]);
   assert.equal(tile({ type: 'custom:domov-device', entity: 'lawn_mower.a' }, { 'lawn_mower.a': 'mowing' }).model.value, 'Seká');
 });
+
+test('a tile of a room finds its page on the dashboard from the settings', () => {
+  const states = { 'sensor.t': '20', 'sensor.h': '50' };
+  const path = (show) => tile({ type: 'custom:domov-room', room: 'bedroom', ...(show ? { show } : {}) }, states).model.tap_action?.navigation_path;
+  SETTINGS.dashboard = 'dashboard-test';
+  assert.equal(path('climate'), '/dashboard-test/klima-bedroom');
+  assert.equal(path(), '/dashboard-test/bedroom');
+  delete SETTINGS.dashboard;
+});

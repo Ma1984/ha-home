@@ -13,7 +13,7 @@
  *   show: temperature
  */
 
-const VERSION = '0.9.0';
+const VERSION = '0.9.1';
 const BAD = ['unknown', 'unavailable', undefined, null, ''];
 const DAY = 86400000;
 const NBSP = '&nbsp;';
@@ -451,6 +451,9 @@ const describeArea = (hass, id, area) => {
 const DEVICE_LISTS = ['fans', 'thermostats', 'cameras', 'players', 'batteries'];
 const WIFI_CLIENTS = /(pripojena_zarizeni|connected_devices|connected_clients|_clients)$/;
 
+/** A page of a room: the one in its settings, otherwise the one the integration keeps on the dashboard from the settings. */
+const goRoom = (page, path, otherwise) => (page || store.data.dashboard ? go(page || `/${store.data.dashboard}/${path}`) : otherwise);
+
 /** A room from domov.yaml applies as it is written there, "area" fills in what is missing. Other rooms are areas. */
 const findRoom = (hass, key) => {
   const own = store.data.rooms[key];
@@ -641,7 +644,7 @@ const VIEWS = {
       entity: room.temperature, name: room.name, icon: room.icon, plain_icon: true,
       value: isNaN(t) ? '?' : t.toFixed(1).replace('.', ','), unit: '°C', side: `${arrow ? `<small>${arrow}</small>` : ''}${!room.humidity ? '' : isNaN(h) ? '?' : `${Math.round(h)} %`}`,
       label: warning || (range ? `Dnes ${range} °C` : NBSP), color: warning ? 'orange' : 'grey', badge: badge?.number ? badge : null,
-      tap_action: room.climate_page ? go(room.climate_page) : more(),
+      tap_action: goRoom(room.climate_page, `klima-${key}`, more()),
     };
   },
 
@@ -655,12 +658,12 @@ const VIEWS = {
   },
 
   /** Room on the first page: what is going on there, tap opens its page. Without the sensor "activity" it is put together from the window, lights and dehumidifier. */
-  room: ({ r, s, room }) => {
+  room: ({ r, s, c, room }) => {
     const base = { layout: 'row', name: room.name, icon: room.icon, any_color: true, never_tint: true };
     if (room.activity) {
       const activity = r.state(room.activity);
       const color = BAD.includes(activity) ? 'grey' : new Evaluator({ entity: room.activity }, r).color(s.activity_colors);
-      return { ...base, entity: room.activity, label: BAD.includes(activity) ? '?' : escapeHtml(activity), color, tap_action: room.page ? go(room.page) : more() };
+      return { ...base, entity: room.activity, label: BAD.includes(activity) ? '?' : escapeHtml(activity), color, tap_action: goRoom(room.page, c.room, more()) };
     }
     const lights = (room.lights || []).filter((light) => r.is(light.entity, 'on'));
     const names = lights.map((light) => light.name || shortName(r.hass, light.entity));
@@ -674,7 +677,7 @@ const VIEWS = {
       ...(room.players || []).filter((id) => r.is(id, 'playing') || (isTv(r, id) && r.is(id, 'on'))).map((id) => [isTv(r, id) ? 'TV zapnutá' : `${shortName(r.hass, id)} hraje`.trim(), 'blue']),
     ];
     const watched = room.opening || room.lights || room.dehumidifier || room.water || room.fans || room.players;
-    return { ...base, label: going.map(([text]) => escapeHtml(text)).join(' · ') || (watched ? 'Nic neběží' : ''), color: going[0]?.[1] || 'grey', tap_action: room.page ? go(room.page) : { action: 'none' } };
+    return { ...base, label: going.map(([text]) => escapeHtml(text)).join(' · ') || (watched ? 'Nic neběží' : ''), color: going[0]?.[1] || 'grey', tap_action: goRoom(room.page, c.room, { action: 'none' }) };
   },
 
   /** The whole house in one low tile, put together from the rooms. */
