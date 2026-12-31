@@ -1,29 +1,17 @@
-"""What is written correctly in domov.yaml but does not fit this Home Assistant: missing entities, areas and users, swapped sensors."""
+"""What is written correctly in domov.yaml but does not fit this Home Assistant: missing entities and users."""
 
 from __future__ import annotations
 
-from collections import defaultdict
 from collections.abc import Iterator
 from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import area_registry as ar, entity_registry as er
-
-EXPECTED_CLASSES = {"temperature": {"temperature"}, "humidity": {"humidity", "moisture"}, "opening": {"window", "door", "opening", "garage_door"}}
-CLASS_NAMES = {"temperature": "teplotu", "humidity": "vlhkost", "opening": "okno ani dveře"}
+from homeassistant.helpers import entity_registry as er
 
 
 def _entities(settings: dict[str, Any]) -> Iterator[tuple[str, str]]:
     """Return places and entities written there."""
-    for key, room in (settings.get("rooms") or {}).items():
-        place = f"rooms → {key}"
-        for name, value in room.items():
-            if isinstance(value, dict):
-                yield from ((f"{place} → {name} → {part}", item) for part, item in value.items() if part in ("entity", "timer", "power", "connected", "automation"))
-            elif name in ("lights", "openings", "sockets"):
-                yield from ((f"{place} → {name} → {part}", item[part]) for item in value for part in ("entity", "timer", "power", "connected", "automation") if part in item)
-            elif isinstance(value, str) and name not in ("name", "icon", "area", "page", "climate_page", "today"):
-                yield f"{place} → {name}", value
+    yield from (("auto_off", entity_id) for entity_id in settings.get("auto_off") or {})
     yield from ((f"sources → {name}", value) for name, value in (settings.get("sources") or {}).items())
     if unnamed := (settings.get("network") or {}).get("unnamed"):
         yield "network → unnamed", unnamed
@@ -42,21 +30,6 @@ def async_review(hass: HomeAssistant, settings: dict[str, Any]) -> list[str]:
                 found.append(f"{place}: {entity_id} neexistuje")
             elif entry.disabled:
                 found.append(f"{place}: {entity_id} je v HA vypnutá")
-
-    areas = ar.async_get(hass)
-    users: dict[tuple[str, str], list[str]] = defaultdict(list)
-    for key, room in (settings.get("rooms") or {}).items():
-        if (area := room.get("area")) and areas.async_get_area(area) is None:
-            found.append(f"rooms → {key} → area: oblast {area} v HA není")
-        for name, classes in EXPECTED_CLASSES.items():
-            for entity_id in [item["entity"] for item in room.get("openings", ())] if name == "opening" else [room.get(name)]:
-                if not entity_id:
-                    continue
-                users[name, entity_id].append(room.get("name", key))
-                state = hass.states.get(entity_id)
-                if state and (device_class := state.attributes.get("device_class")) and device_class not in classes:
-                    found.append(f"rooms → {key} → {name}: {entity_id} neměří {CLASS_NAMES[name]} (je to {device_class})")
-    found.extend(f"rooms: {entity_id} mají jako {name} pokoje {' i '.join(rooms)}" for (name, entity_id), rooms in users.items() if len(rooms) > 1)
     return found
 
 

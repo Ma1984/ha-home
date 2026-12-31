@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
-from custom_components.domov.socket_timer import decide  # noqa: E402
+from custom_components.domov.sockets import decide  # noqa: E402
 
 NOW = datetime(2026, 12, 31, 12, tzinfo=UTC)
 LATER, BEFORE = NOW + timedelta(minutes=5), NOW - timedelta(minutes=5)

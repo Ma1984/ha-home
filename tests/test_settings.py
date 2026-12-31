@@ -9,29 +9,29 @@ sys.path.insert(0, str(Path(__file__).parents[1]))
 
 from custom_components.domov.settings import SettingsError, SettingsFile, check, parse  # noqa: E402
 
-GOOD = "rooms:\n  bedroom:\n    name: Bedroom\n    temperature: sensor.bedroom_temperature\n"
+GOOD = "auto_off:\n  switch.bedroom: 60\n"
 
 
 def test_template_is_valid(tmp_path: Path) -> None:
     file = SettingsFile(str(tmp_path))
-    assert file.load()["rooms"] == {}
+    assert "auto_off" not in file.load() or file.load()["auto_off"] == {}
     assert "# Nastavení" in file.text()
 
 
 def test_empty_sections_are_ignored() -> None:
-    assert check({"rooms": None, "tiles": {"value_size": 30}}) == {"tiles": {"value_size": 30}}
+    assert check({"auto_off": None, "tiles": {"value_size": 30}}) == {"tiles": {"value_size": 30}}
     assert check(None) == {}
 
 
 @pytest.mark.parametrize(
     ("text", "part"),
     [
-        ("rooms:\n  bedroom:\n    icon: mdi:bed\n", "rooms → bedroom: chybí „name“"),
-        ("rooms:\n  bedroom:\n    name: Bedroom\n    temperature: teplota\n", "rooms → bedroom → temperature"),
+        ("auto_off:\n  light.a: 60\n", "auto_off"),
+        ("auto_off:\n  switch.a: hodina\n", "switch.a"),
         ("pokoje: {}\n", "pokoje"),
         ("tiles: [1", "řádku 1"),
         ("tiles:\n\tpadding: 5\n", "řádku 2: odsazuje se mezerami"),
-        ("- a\n", "tiles: nebo rooms:"),
+        ("- a\n", "tiles: nebo limits:"),
     ],
 )
 def test_bad_text_is_refused_and_file_kept(tmp_path: Path, text: str, part: str) -> None:
@@ -46,9 +46,9 @@ def test_bad_text_is_refused_and_file_kept(tmp_path: Path, text: str, part: str)
 def test_save_keeps_backup(tmp_path: Path) -> None:
     file = SettingsFile(str(tmp_path))
     file.save(GOOD)
-    file.save(GOOD.replace("Bedroom", "Room"))
+    file.save(GOOD.replace("60", "90"))
     assert (tmp_path / "domov.yaml.bak").read_text(encoding="utf-8") == GOOD
-    assert file.load()["rooms"]["bedroom"]["name"] == "Room"
+    assert file.load()["auto_off"]["switch.bedroom"] == 90
 
 
 @pytest.mark.parametrize(
@@ -59,16 +59,10 @@ def test_save_keeps_backup(tmp_path: Path) -> None:
         ("tiles:\n  valu_size: 26\n", "nemá to být „value_size“?"),
         ("limits:\n  cold_below: 25\n  warm_above: 22\n", "musí být méně"),
         ("access:\n  users: [nekdo]\n", "není ID uživatele"),
-        (GOOD + "    humidity: sensor.bedroom_temperature\n", "stejný senzor"),
-        (GOOD + "    icon: bed\n", "není ikona"),
-        (GOOD + "    page: bedroom\n", "není stránka"),
-        (GOOD + "    opening: { entity: sensor.window }\n", "binary_sensor"),
-        (GOOD + "    dehumidifier: { entity: switch.a, timer: timer.a, minutes: [0] }\n", "1. položka: čekám celé číslo 1 až 1440"),
-        (GOOD + "    dehumidifier: { entity: switch.a, auto_off: ano }\n", "auto_off"),
-        (GOOD + "  bedroom:\n    name: Other\n", "je v souboru dvakrát, podruhé na řádku 5"),
+        (GOOD + "  switch.bedroom: 30\n", "je v souboru dvakrát, podruhé na řádku 3"),
+        (GOOD + "  switch.b: 0\n", "1 až 1440"),
         ("network:\n  rename:\n    - ['([', x]\n", "regulární výraz"),
         ("theme:\n  dark:\n    --card-background-color: red\n", "bez „--“"),
-        ("activity_colors: [red, { contains: x, color: blue }]\n", "musí být poslední"),
     ],
 )
 def test_nonsense_is_refused(text: str, part: str) -> None:
@@ -79,10 +73,5 @@ def test_nonsense_is_refused(text: str, part: str) -> None:
 
 def test_all_mistakes_are_reported_at_once() -> None:
     with pytest.raises(SettingsError) as err:
-        check({"tiles": {"value_size": 500, "paddin": 1}, "rooms": {"a": {"name": "A", "icon": "x"}}})
+        check({"tiles": {"value_size": 500, "paddin": 1}, "auto_off": {"switch.a": 0}})
     assert str(err.value).count(" · ") == 2
-
-
-def test_room_can_come_from_an_area() -> None:
-    settings = check({"rooms": {"bedroom": {"area": "bedroom", "opening": None, "limits": {"cold_below": 17}}}})
-    assert settings["rooms"]["bedroom"] == {"area": "bedroom", "limits": {"cold_below": 17}}

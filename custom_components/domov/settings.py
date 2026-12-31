@@ -19,7 +19,6 @@ from .const import BACKUP_FILE, SETTINGS_FILE
 
 ENTITY = re.compile(r"^[a-z][a-z0-9_]*\.[a-z0-9_]+$")
 ICON = re.compile(r"^[a-z][a-z0-9_-]*:[a-z0-9_-]+$")
-SLUG = re.compile(r"^[a-z0-9_]+$")
 USER = re.compile(r"^[0-9a-f]{32}$")
 COLORS = (
     "red orange amber yellow green blue grey pink purple deep-purple indigo light-blue cyan teal light-green lime deep-orange brown light-grey dark-grey blue-grey black white "
@@ -57,13 +56,6 @@ def text(value: Any) -> str:
         return str(value)
     if not isinstance(value, str) or not value.strip():
         raise vol.Invalid("čekám text")
-    return value
-
-
-def yes_no(value: Any) -> bool:
-    """Only true or false."""
-    if not isinstance(value, bool):
-        raise vol.Invalid(f"čekám true nebo false, ne „{value}“")
     return value
 
 
@@ -209,55 +201,6 @@ LIMITS = {
     "idle_seconds": number(0, 3600),
     "pollution_level": number(1, 5, whole=True),
 }
-WARNING_TEXT = {"name": text, "warning": text}
-ROOM = section(
-    {
-        "name": text,
-        "icon": icon,
-        "area": matching(SLUG, "není ID oblasti, správně je třeba loznice"),
-        "page": page,
-        "climate_page": page,
-        "temperature": entity("sensor", "input_number", "number"),
-        "humidity": entity("sensor", "input_number", "number"),
-        "temperature_status": entity("sensor"),
-        "humidity_trend": entity("sensor"),
-        "mold_risk": entity("sensor"),
-        "pollution": entity("sensor"),
-        "activity": entity("sensor", "input_text"),
-        "today": text,
-        "steam": yes_no,
-        "hide": list_of(entity()),
-        "opening": section({"entity": entity("binary_sensor", "input_boolean"), "memory": matching(SLUG, "není začátek názvu pomocníků, správně je třeba loznice_okno"), "door": yes_no, **WARNING_TEXT}, "entity"),
-        "dehumidifier": section(
-            {
-                "name": text,
-                "entity": entity("switch"),
-                "timer": entity("timer"),
-                "power": entity("sensor"),
-                "connected": entity("binary_sensor"),
-                "automation": entity("automation"),
-                "minutes": list_of(number(1, 1440, whole=True), low=1),
-                "auto_off": number(1, 1440, whole=True),
-                "empty_water": yes_no,
-            },
-            "entity",
-        ),
-        "limits": section(LIMITS),
-        "water": vol.Schema({vol.Required("entity"): entity("binary_sensor")}, extra=vol.ALLOW_EXTRA),
-        "lights": list_of(vol.Schema({vol.Required("entity"): entity("light", "switch")}, extra=vol.ALLOW_EXTRA)),
-        "sections": list_of(vol.Schema({vol.Optional("title"): text, vol.Required("cards"): [vol.Schema({vol.Required("type"): text}, extra=vol.ALLOW_EXTRA)]}, extra=vol.ALLOW_EXTRA)),
-    }
-)
-
-
-def room(value: Any) -> dict[str, Any]:
-    """A room and what does not fit together in it."""
-    result = ROOM(value)
-    if "name" not in result and "area" not in result:
-        raise vol.Invalid("chybí „name“ (nebo „area“, odkud se název vezme)")
-    if "temperature" in result and result["temperature"] == result.get("humidity"):
-        raise vol.Invalid(f"teplota a vlhkost mají stejný senzor {result['temperature']}")
-    return result
 
 
 def limits(value: Any) -> dict[str, Any]:
@@ -275,20 +218,6 @@ def comfort_limits(value: Any) -> list[Any]:
     if len(result) != 4 or result != sorted(result):
         raise vol.Invalid("čekám čtyři teploty od nejnižší: [moc chladno pod, chladno pod, teplo nad, moc teplo nad]")
     return result
-
-
-def activity_colors(value: Any) -> list[Any]:
-    """Colour rules for the text about what is going on in a room; a plain colour at the end is the default."""
-    rule = section({"state": _words, "not": _words, "starts": _words, "contains": _words, "color": one_of(*COLORS)}, "color")
-    items = list_of(lambda item: rule(item) if isinstance(item, dict) else one_of(*COLORS)(item), low=1)(value)
-    for index, item in enumerate(items[:-1], 1):
-        if not isinstance(item, dict) or len(item) < 2:
-            raise vol.Invalid(f"{index}. položka je bez podmínky, platí vždy, a proto musí být poslední")
-    return items
-
-
-def _words(value: Any) -> Any:
-    return list_of(text, low=1)(value) if isinstance(value, list) else text(value)
 
 
 THEME_VALUES = table(matching(re.compile(r"^(?!--)[\w-]+$"), "není název proměnné motivu, píše se bez „--“ na začátku"), text)
@@ -311,10 +240,9 @@ SETTINGS = section(
         ),
         "limits": limits,
         "comfort": section({"heating": comfort_limits, "rest": comfort_limits}, "heating"),
-        "dashboard": matching(re.compile(r"^[a-z0-9_-]+-[a-z0-9_-]+$"), "není adresa dashboardu, správně je třeba dashboard-domov"),
+        "auto_off": table(entity("switch"), number(1, 1440, whole=True)),
         "access": section({"users": list_of(matching(USER, "není ID uživatele. Je to 32 znaků z Nastavení → Osoby → Uživatelé")), "message": text}),
-        "sources": section({"temperatures_today": entity("sensor"), "outdoor_air": entity("sensor"), "camera_visits": entity("sensor"), "weather": entity("weather"), "heating_season": entity("input_boolean", "binary_sensor", "switch")}),
-        "rooms": table(matching(SLUG, "nemůže být klíč pokoje, smí mít jen malá písmena bez diakritiky, číslice a podtržítka"), room),
+        "sources": section({"outdoor_air": entity("sensor"), "camera_visits": entity("sensor"), "weather": entity("weather"), "heating_season": entity("input_boolean", "binary_sensor", "switch")}),
         "network": section(
             {
                 "pages": table(text, page),
@@ -324,7 +252,6 @@ SETTINGS = section(
             }
         ),
         "programs": table(text, text),
-        "activity_colors": activity_colors,
         "offline_names": table(entity(), pair(text, text, "[místo, název]")),
         "theme": section({"common": THEME_VALUES, "light": THEME_VALUES, "dark": THEME_VALUES}),
     }
@@ -346,14 +273,13 @@ access:
   users: []
   message: Tohle může jen správce.
 
-# Pokoje. Oblasti z HA fungují i bez zápisu tady, stačí v kartě „Domov – Pokoj“ vybrat oblast. Sem patří jen to, co oblast neumí.
-rooms: {}
-#  loznice:
-#    area: loznice                      # název, ikona, čidla, okno a světla z oblasti v HA
-#    page: /dashboard-domov/loznice     # kam vede klepnutí
-#    dehumidifier:
-#      entity: switch.loznice_odvlhcovac
-#      auto_off: 60                      # za kolik minut po zapnutí se sám vypne
+# Zásuvky, které se po zapnutí samy vypnou (odvlhčovač, sušák), a za kolik minut.
+auto_off: {}
+#  switch.loznice_odvlhcovac: 60
+
+# Odkud je venkovní teplota a vlhkost. Bez ní dlaždice nepozná, jestli větrání pomůže.
+sources: {}
+#  weather: weather.domov
 """
 
 
@@ -378,16 +304,16 @@ def check(data: Any) -> dict[str, Any]:
     if data is None:
         return {}
     if not isinstance(data, dict):
-        raise SettingsError("Soubor musí obsahovat položky jako tiles: nebo rooms:")
+        raise SettingsError("Soubor musí obsahovat položky jako tiles: nebo limits:")
     try:
-        # An empty section ("rooms:") is the same as a missing one.
+        # An empty section ("limits:") is the same as a missing one.
         return SETTINGS(data)
     except vol.Invalid as err:
         raise SettingsError(_describe(err)) from err
 
 
 def check_duplicates(content: str) -> None:
-    """The same name twice in one place: YAML would silently use the last one, for example one of two rooms."""
+    """The same name twice in one place: YAML would silently use the last one, for example one of two sockets."""
 
     def walk(node: yaml.Node | None, place: str) -> None:
         if isinstance(node, yaml.MappingNode):
