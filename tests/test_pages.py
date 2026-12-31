@@ -12,14 +12,14 @@ ROOMS = {"bedroom": {"name": "Bedroom", "temperature": "sensor.t", "dehumidifier
 
 def test_empty_dashboard_gets_everything() -> None:
     pages = missing_pages("dashboard-home", [], ROOMS, set())
-    assert [page["path"] for page in pages] == ["domu", "klima", "svetla", "odvlhcovace", "media", "bedroom", "hall"]
+    assert [page["path"] for page in pages] == ["domu", "klima", "svetla", "odvlhcovace", "media", "bedroom", "klima-bedroom", "hall"]
     bedroom = pages[5]
     assert bedroom["subview"] and bedroom["back_path"] == "/dashboard-home/domu" and bedroom["icon"] == "mdi:bed"
-    assert [section["strategy"].get("page") for section in bedroom["sections"]] == [None, "graphs"]
-    assert len(pages[6]["sections"]) == 1
+    assert pages[6]["sections"][0]["strategy"]["page"] == "climate" and pages[6]["max_columns"] == 1
+    assert "subview" not in pages[0] and pages[1]["subview"]
 
 
 def test_only_a_new_room_is_added_and_a_deleted_page_stays_deleted() -> None:
-    views = [{"path": path} for path in ("domu", "klima", "svetla", "bedroom")]
+    views = [{"path": path} for path in ("domu", "klima", "svetla", "bedroom", "klima-bedroom")]
     assert [page["path"] for page in missing_pages("dashboard-home", views, ROOMS, {"media", "odvlhcovace"})] == ["hall"]
     assert missing_pages("dashboard-home", [], {}, {"domu", "klima", "svetla", "media"}) == []

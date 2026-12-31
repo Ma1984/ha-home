@@ -64,16 +64,19 @@ Doplněk do něj založí stránky Domů, Klima, Světla, Odvlhčovače, Televiz
 - pro nový pokoj přibude stránka sama; co už existuje, doplněk nemění, a smazaná stránka se nevrátí.
 
 Každý pokoj má stejné pořadí a ukáže jen to, co v něm je: závady → teplota a vlhkost, okno, kvalita vzduchu, čidlo vody, termostat → světla → odvlhčovač →
-ventilátor nebo čistička → kamera → Wi-Fi bod → vlastní `sections`. Vedle jsou grafy za 24 hodin. Závada je slabá baterie nebo čidlo, které neodpovídá, a ukáže se,
+ventilátor nebo čistička → kamera → Wi-Fi bod → vlastní `sections`. Grafy za 24 hodin se otevřou klepnutím na teplotu. Závada je slabá baterie nebo čidlo, které neodpovídá, a ukáže se,
 jen když nastane.
 
 Zařízení, které na stránku nepatří (kontrolka ventilátoru, LED routeru), se skryje v HA u entity, nebo v `domov.yaml` u pokoje položkou `hide: [light.kontrolka]`.
 Tak se vyřadí i dvířka sušičky, která by se jinak tvářila jako okno. Co je v `sections` pokoje, se podruhé neukáže.
 
+Zásuvka, která má být mezi světly (stromeček, světýlka), se připíše k pokoji: `lights: [{ entity: switch.stromecek, name: Stromeček }]`. Přidá se ke světlům
+z oblasti a počítá se i do souhrnu. `wifi_page: /dashboard-sit/obyvak` řekne, co otevře Wi-Fi bod v pokoji.
+
 | Sekce | Co ukazuje |
 |---|---|
-| `custom:domov-room` + `room` | pokoj; `page: graphs` jen grafy, `page: climate` teplota a vlhkost s grafy |
-| `custom:domov-house` + `show` | `summary` souhrn · `rooms` místnosti podle pater · `climate` · `lights` · `dehumidifiers` · `media`; `hide: [garaz]` vynechá pokoje |
+| `custom:domov-room` + `room` | pokoj; `page: climate` teplota a vlhkost s grafy |
+| `custom:domov-house` + `show` | `summary` souhrn · `rooms` místnosti · `climate` · `lights` · `dehumidifiers` · `media`; `hide: [garaz]` vynechá pokoje |
 
 ### Nová stránka pokoje
 

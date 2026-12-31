@@ -217,6 +217,7 @@ ROOM = section(
         "area": matching(SLUG, "není ID oblasti, správně je třeba loznice"),
         "page": page,
         "climate_page": page,
+        "wifi_page": page,
         "temperature": entity("sensor", "input_number", "number"),
         "humidity": entity("sensor", "input_number", "number"),
         "temperature_status": entity("sensor"),

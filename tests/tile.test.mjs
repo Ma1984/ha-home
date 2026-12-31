@@ -18,6 +18,7 @@ console.info = () => {};
 const source = readFileSync(new URL('../custom_components/domov/frontend/domov-tile.js', import.meta.url), 'utf8');
 await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 
+globalThis.location = { pathname: '/dashboard-test/domu' };
 const SETTINGS = {
   sources: { temperatures_today: 'sensor.today' }, access: { users: ['user1'] },
   rooms: { bedroom: { name: 'Bedroom', temperature: 'sensor.t', humidity: 'sensor.h', temperature_status: 'sensor.status', mold_risk: 'sensor.mold', opening: { entity: 'binary_sensor.window', memory: 'bedroom' } } },
@@ -247,13 +248,13 @@ const AREAS = {
   floors: { down: { floor_id: 'down', name: 'Přízemí', level: 0 }, up: { floor_id: 'up', name: 'Patro', level: 1 } },
   devices: { purifier: { area_id: 'kids' } },
   entities: Object.fromEntries([['light.hall', 'hall'], ['climate.hall', 'hall'], ['binary_sensor.leak', 'hall'], ['light.kids', 'kids'], ['camera.kids', 'kids'], ['binary_sensor.point', 'hall'], ['media_player.speaker', 'kids'], ['sensor.battery', 'kids']].map(([id, area]) => [id, { entity_id: id, area_id: area }])
-    .map(([id, entry]) => [id, id === 'binary_sensor.point' ? { ...entry, device_id: 'point' } : entry]).concat([['sensor.point_connected_devices', { entity_id: 'sensor.point_connected_devices', device_id: 'point' }]]).concat(['fan.purifier', 'sensor.pm', 'sensor.filter_life'].map((id) => [id, { entity_id: id, device_id: 'purifier' }]))),
+    .map(([id, entry]) => [id, id === 'binary_sensor.point' ? { ...entry, device_id: 'point' } : entry]).concat([['sensor.point_connected_devices', { entity_id: 'sensor.point_connected_devices', device_id: 'point' }]]).concat(['fan.purifier', 'sensor.quality', 'sensor.pm', 'sensor.filter_life'].map((id) => [id, { entity_id: id, device_id: 'purifier' }]))),
 };
 const FAMILY = {
   'sensor.hall_t': '20', 'sensor.hall_h': '50', 'light.hall': ['on', { friendly_name: 'Hala - Lustr' }], 'binary_sensor.leak': ['off', { device_class: 'moisture' }], 'light.kids': ['off', { friendly_name: 'Dětský pokoj - Lampa' }], 'camera.kids': 'idle',
   'climate.hall': ['heat', { friendly_name: 'Hala - Termostat', current_temperature: 18.9, temperature: 19, hvac_action: 'heating', target_temp_step: 0.5, min_temp: 10, max_temp: 30 }],
   'fan.purifier': ['on', { friendly_name: 'Dětský pokoj - Čistička', preset_modes: ['auto', 'sleep'], preset_mode: 'auto', percentage: null, percentage_step: 33.3, supported_features: 57 }],
-  'sensor.pm': ['4', { device_class: 'pm25' }], 'sensor.filter_life': ['20', { unit_of_measurement: '%' }], 'person.a': ['home', { friendly_name: 'Adam', device_trackers: ['device_tracker.a'] }], 'person.admin': ['unknown', { device_trackers: [] }],
+  'sensor.quality': 'good', 'sensor.pm': ['4', { device_class: 'pm25' }], 'sensor.filter_life': ['20', { unit_of_measurement: '%' }], 'person.a': ['home', { friendly_name: 'Adam', device_trackers: ['device_tracker.a'] }], 'person.admin': ['unknown', { device_trackers: [] }],
   'weather.home': ['sunny', { temperature: 5 }],
   'binary_sensor.point': ['on', { device_class: 'connectivity' }], 'sensor.point_connected_devices': '7', 'media_player.speaker': ['idle', { friendly_name: 'Dětský pokoj - Rádio' }], 'sensor.battery': ['80', { device_class: 'battery' }],
 };
@@ -266,7 +267,6 @@ const cardsOf = (view) => view.sections.map((section) => section.cards.map((card
 const section = (type) => elements[`ll-strategy-section-domov-${type}`];
 
 test('automatic sections are made from areas, a room has only what is in it', async () => {
-  globalThis.location = { pathname: '/dashboard-test/domu' };
   const room = async (key, rooms = {}) => (await section('room').generate({ room: key }, house({ rooms }))).cards;
   const names = (cards) => cards.filter((card) => !card.visibility).map((card) => (card.show === 'point' ? 'wifi' : card.show || card.heading || card.entity));
   assert.deepEqual(names(await room('hall')), ['Senzory', 'climate', 'binary_sensor.leak', 'climate.hall', 'Světla', 'light.hall', 'Wi-Fi', 'wifi']);
@@ -276,15 +276,18 @@ test('automatic sections are made from areas, a room has only what is in it', as
   const kids = { kids: { area: 'kids', name: 'Děti', hide: ['camera.kids'], sections: [{ title: 'Čistička', cards: [{ type: 'tile', entity: 'fan.purifier' }] }] } };
   assert.deepEqual(names(await room('kids', kids)), ['Světla', 'light.kids', 'Čistička', 'fan.purifier']);
   assert.ok(!names(await room('hall', { hall: { area: 'hall', hide: ['binary_sensor.leak'] } })).includes('binary_sensor.leak'));
-  assert.equal((await section('room').generate({ room: 'hall', page: 'graphs' }, house({ rooms: {} }))).cards.length, 2);
+  const wifi = await room('hall', { hall: { area: 'hall', wifi_page: '/dashboard-network/hall', lights: [{ entity: 'switch.tree', name: 'Stromeček' }] } });
+  assert.equal(wifi.find((card) => card.show === 'point').tap_action.navigation_path, '/dashboard-network/hall');
+  assert.deepEqual(wifi.filter((card) => /^(light|switch)/.test(card.entity)).map((card) => card.name), ['Lustr', 'Stromeček']);
+  assert.equal(wifi.find((card) => card.show === 'climate').tap_action.navigation_path, '/dashboard-test/klima-hall');
 });
 
 test('sections of the whole house', async () => {
   const of = async (show, extra = {}) => (await section('house').generate({ show, ...extra }, house({ rooms: {} }))).cards;
-  assert.deepEqual((await of('rooms')).map((card) => card.heading || card.room), ['Patro', 'kids', 'Přízemí', 'hall']);
-  assert.deepEqual((await of('rooms', { hide: ['kids'] })).map((card) => card.heading || card.room), ['Přízemí', 'hall']);
-  assert.equal((await of('rooms'))[1].tap_action.navigation_path, '/dashboard-test/kids');
-  assert.deepEqual((await of('climate')).map((card) => card.entity || card.room), ['climate.hall', 'hall']);
+  assert.deepEqual((await of('rooms')).map((card) => card.heading || card.room), ['Místnosti', 'hall', 'kids']);
+  assert.deepEqual((await of('rooms', { hide: ['kids'] })).map((card) => card.heading || card.room), ['Místnosti', 'hall']);
+  assert.equal((await of('rooms'))[2].tap_action.navigation_path, '/dashboard-test/kids');
+  assert.deepEqual((await of('climate')).map((card) => card.entity || card.room), ['climate.hall', 'hall', 'weather.home']);
   assert.deepEqual((await of('lights')).map((card) => `${card.place} ${card.name}`), ['Hala Lustr', 'Dětský pokoj Lampa']);
   assert.deepEqual((await of('media')).map((card) => card.type), ['custom:domov-media', 'custom:domov-tile']);
   const summary = await of('summary');
@@ -333,10 +336,10 @@ test('fan, thermostat and mower', () => {
   const states = Object.fromEntries(Object.entries(FAMILY));
   const of = (entity, more = {}) => tile({ type: 'custom:domov-device', entity }, { ...states, ...more }, undefined, AREAS).model;
   const purifier = of('fan.purifier');
-  assert.deepEqual([purifier.value, purifier.color, purifier.corner.replace(/<[^>]*>/g, ' ').trim()], ['Auto', 'orange', 'Prach 4 µg/m³  Filtr 20 %']);
+  assert.deepEqual([purifier.value, purifier.color, purifier.corner.replace(/<[^>]*>/g, ' ').trim()], ['Dobrý vzduch', 'grey', 'PM2.5: 4 µg/m³  Filtr 20 %']);
   assert.deepEqual(purifier.buttons.map((each) => each.name || each.icon), ['Auto', 'Noční', 'Nízký', 'Střední', 'Vysoký', 'mdi:power']);
-  assert.equal(of('fan.purifier', { 'fan.purifier': ['on', { percentage: 66, percentage_step: 33.3, supported_features: 1 }] }).value, 'Střední');
-  assert.equal(of('fan.purifier', { 'fan.purifier': 'unavailable' }).value, 'Nedostupné');
+  assert.equal(of('fan.purifier', { 'fan.purifier': ['on', { percentage: 66, percentage_step: 33.3, supported_features: 1 }], 'sensor.quality': 'unknown' }).value, 'Střední');
+  assert.equal(of('fan.purifier', { 'fan.purifier': 'unavailable' }).value, 'Nedostupná');
   const thermostat = of('climate.hall');
   assert.deepEqual([thermostat.value, thermostat.label, thermostat.icon, thermostat.controls[1].tap_action.data.temperature], ['18,9', 'Topí na 19,0 °C', 'mdi:fire', 19.5]);
   assert.equal(tile({ type: 'custom:domov-device', entity: 'lawn_mower.a' }, { 'lawn_mower.a': 'mowing' }).model.value, 'Seká');

@@ -32,24 +32,25 @@ def _section(card: str, **options: Any) -> dict[str, Any]:
 
 
 def _page(path: str, title: str, icon: str | None, sections: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
-    return {"title": title, "path": path, **({"icon": icon} if icon else {}), "theme": THEME_NAME, "type": "sections", "max_columns": 3, "sections": sections, **extra}
+    return {"title": title, "path": path, **({"icon": icon} if icon else {}), "theme": THEME_NAME, "type": "sections", "max_columns": 3, "sections": sections} | extra
 
 
 def missing_pages(url_path: str, views: list[dict[str, Any]], rooms: dict[str, dict[str, Any]], known: set[str]) -> list[dict[str, Any]]:
     """Pages that are not there yet."""
     present = {view.get("path") for view in views} | known
+    back = {"subview": True, "back_path": f"/{url_path}/{HOME}"}
     pages = [
-        _page(path, title, icon, [_section("domov-house", show=show) for show in shows])
+        _page(path, title, icon, [_section("domov-house", show=show) for show in shows], **({} if path == HOME else back))
         for path, title, icon, shows in HOUSE_PAGES
         if path not in present and (path != "odvlhcovace" or any("dehumidifier" in room for room in rooms.values()))
     ]
     for key, room in rooms.items():
-        if key in present:
-            continue
-        sections = [_section("domov-room", room=key)]
-        if "temperature" in room or "humidity" in room:
-            sections.append(_section("domov-room", room=key, page="graphs"))
-        pages.append(_page(key, room.get("name", key), room.get("icon"), sections, subview=True, back_path=f"/{url_path}/{HOME}"))
+        name, icon = room.get("name", key), room.get("icon")
+        if key not in present:
+            pages.append(_page(key, name, icon, [_section("domov-room", room=key)], **back))
+        if "temperature" in room and f"klima-{key}" not in present:
+            section = _section("domov-room", room=key, page="climate")
+            pages.append(_page(f"klima-{key}", f"{name} – klima", icon, [section], subview=True, back_path=f"/{url_path}/klima", max_columns=1))
     return pages
 
 
