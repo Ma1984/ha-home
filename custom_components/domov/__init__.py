@@ -7,17 +7,18 @@ from datetime import timedelta
 import hashlib
 import logging
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
 
+from homeassistant.auth.permissions.const import POLICY_CONTROL
 from homeassistant.components import websocket_api
 from homeassistant.components.frontend import add_extra_js_url, remove_extra_js_url
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EVENT_THEMES_UPDATED, Platform
+from homeassistant.const import ATTR_ENTITY_ID, EVENT_THEMES_UPDATED, Platform
 from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.helpers import area_registry as ar, config_validation as cv, device_registry as dr, entity_registry as er, issue_registry as ir
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
@@ -33,11 +34,14 @@ from .const import DOMAIN, ISSUE_INVALID, ISSUE_SUSPICIOUS, SETTINGS_FILE, SIGNA
 from .review import async_review, async_review_users
 from .settings import SettingsError, SettingsFile
 
+if TYPE_CHECKING:
+    from .socket_timer import SocketTimer
+
 _LOGGER = logging.getLogger(__name__)
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 FRONTEND_DIR = Path(__file__).parent / "frontend"
 PLATFORMS = [Platform.SENSOR]
-ROOM_SENSORS = ("mold_risk", "humidity_trend", "temperature_status", "opening_times")
+ROOM_SENSORS = ("mold_risk", "humidity_trend", "temperature_status", "opening_times", "dehumidifier_end")
 
 
 @dataclass
@@ -48,6 +52,7 @@ class DomovData:
     settings: dict[str, Any] = field(default_factory=dict)
     stamp: tuple[int, int] | None = None
     suspicious: bool = False
+    sockets: dict[str, SocketTimer] = field(default_factory=dict)
 
 
 type DomovConfigEntry = ConfigEntry[DomovData]
@@ -72,6 +77,18 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         except SettingsError as err:
             raise ServiceValidationError(f"{SETTINGS_FILE}: {err}") from err
 
+    async def turn_on_for(call: ServiceCall) -> None:
+        sockets = _loaded_entry(hass).runtime_data.sockets
+        user = await hass.auth.async_get_user(call.context.user_id) if call.context.user_id else None
+        for entity_id in call.data[ATTR_ENTITY_ID]:
+            if user and not user.permissions.check_entity(entity_id, POLICY_CONTROL):
+                raise Unauthorized(context=call.context, entity_id=entity_id, permission=POLICY_CONTROL)
+            if entity_id not in sockets:
+                raise ServiceValidationError(f"{entity_id} není v domov.yaml jako „dehumidifier“ žádného pokoje")
+            await sockets[entity_id].turn_on_for(call.data["minutes"], call.context)
+
+    minutes = vol.All(vol.Coerce(int), vol.Range(min=1, max=1440))
+    hass.services.async_register(DOMAIN, "turn_on_for", turn_on_for, vol.Schema({vol.Required(ATTR_ENTITY_ID): cv.entity_ids, vol.Required("minutes"): minutes}))
     async_register_admin_service(hass, DOMAIN, "reload", reload)
     async_register_admin_service(hass, DOMAIN, "save_settings", save, vol.Schema({vol.Required("text"): cv.string}))
     return True

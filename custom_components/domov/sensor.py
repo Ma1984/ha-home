@@ -9,13 +9,11 @@ import logging
 from typing import Any
 
 from homeassistant.components.recorder import get_instance
-from homeassistant.components.recorder.history import state_changes_during_period
 from homeassistant.components.recorder.statistics import statistics_during_period
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
+from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import MATCH_ALL
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
@@ -24,13 +22,16 @@ from homeassistant.util import dt as dt_util
 
 from . import DomovConfigEntry
 from .climate_math import DAMP_STATES, Trend, comfort, dampness, day_range, hour_change, moved, trend_text
-from .const import DOMAIN, SIGNAL_CLIMATE, SIGNAL_SENSORS, SIGNAL_UPDATED
+from .const import SIGNAL_CLIMATE, SIGNAL_SENSORS, SIGNAL_UPDATED
 from .rooms import async_rooms
+from .sensor_base import DomovSensor, RoomSensor, last_moves
+from .socket_timer import SocketTimer
 
 _LOGGER = logging.getLogger(__name__)
 ROOM_LIMIT = 65
 CORNER_LIMIT = 90
 TODAY = "today"
+AUTO_OFF = 60
 
 
 @dataclass
@@ -42,6 +43,8 @@ class Room:
     temperature: str | None
     humidity: str | None
     opening: str | None
+    socket: str | None
+    auto_off: int
     limits: dict[str, float]
     steam: bool
     own: set[str]
@@ -60,12 +63,17 @@ def read_rooms(hass: HomeAssistant, settings: dict[str, Any]) -> dict[str, Room]
             own.add("temperature_status")
         if opening and "memory" not in opening:
             own.add("opening_times")
+        dehumidifier = spec.get("dehumidifier") or {}
+        if dehumidifier and "timer" not in dehumidifier:
+            own.add("dehumidifier_end")
         rooms[key] = Room(
             key,
             spec.get("name", key),
             temperature,
             humidity,
             opening.get("entity"),
+            dehumidifier.get("entity"),
+            dehumidifier.get("auto_off", AUTO_OFF),
             {"humid_above": ROOM_LIMIT, "corner_humid_above": CORNER_LIMIT, **(settings.get("limits") or {}), **(spec.get("limits") or {})},
             spec.get("steam", False),
             {name for name in own if name not in spec},
@@ -193,7 +201,7 @@ class Climate:
 async def async_setup_entry(hass: HomeAssistant, entry: DomovConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback) -> None:
     """Create sensors of the rooms and keep them in line with domov.yaml."""
     climate = Climate(hass, entry)
-    kinds: dict[str, type[RoomSensor]] = {"mold_risk": DampSensor, "humidity_trend": TrendSensor, "temperature_status": ComfortSensor, "opening_times": OpeningSensor}
+    kinds: dict[str, type[RoomSensor]] = {"mold_risk": DampSensor, "humidity_trend": TrendSensor, "temperature_status": ComfortSensor, "opening_times": OpeningSensor, "dehumidifier_end": SocketTimer}
     present: dict[str, DomovSensor] = {}
 
     @callback
@@ -224,60 +232,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: DomovConfigEntry, async_
     entry.async_on_unload(async_track_time_interval(hass, climate.update, timedelta(minutes=1)))
     entry.async_on_unload(async_track_time_interval(hass, climate.load_statistics, timedelta(minutes=5)))
     entry.async_create_background_task(hass, climate.load_statistics(), "domov statistics")
-
-
-class DomovSensor(SensorEntity):
-    """A sensor that is written only when its value changes."""
-
-    _attr_should_poll = False
-
-    def __init__(self, climate: Climate, unique_id: str) -> None:
-        """Set what is common."""
-        self.climate = climate
-        self._attr_unique_id = unique_id
-        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, DOMAIN)}, name="Domov", entry_type=DeviceEntryType.SERVICE)
-        self._shown: Any = None
-
-    async def async_added_to_hass(self) -> None:
-        """Follow the calculation. Cards need to know that the entity exists now."""
-        self.async_on_remove(async_dispatcher_connect(self.hass, SIGNAL_CLIMATE, self._show))
-        self.calculate()
-        self._shown = self._values()
-        async_dispatcher_send(self.hass, SIGNAL_SENSORS)
-
-    def _values(self) -> tuple[Any, ...]:
-        return self._attr_native_value, self._attr_available, dict(getattr(self, "_attr_extra_state_attributes", {}))
-
-    @callback
-    def _show(self) -> None:
-        self.calculate()
-        if (values := self._values()) != self._shown:
-            self._shown = values
-            self.async_write_ha_state()
-
-    @callback
-    def calculate(self) -> None:
-        """Set the value."""
-        raise NotImplementedError
-
-
-class RoomSensor(DomovSensor):
-    """A sensor of one room."""
-
-    suffix: str
-    title: str
-
-    def __init__(self, climate: Climate, key: str, kind: str) -> None:
-        """Name it after the room."""
-        super().__init__(climate, f"{key}_{kind}")
-        self.key = key
-        self.entity_id = f"sensor.domov_{key}_{self.suffix}"
-        self._attr_name = f"{climate.rooms[key].name} – {self.title}"
-
-    @property
-    def room(self) -> Room | None:
-        """The room, or nothing when it was just removed from the file."""
-        return self.climate.rooms.get(self.key)
 
 
 class DampSensor(RoomSensor, RestoreEntity):
@@ -367,23 +321,10 @@ class OpeningSensor(RoomSensor, RestoreEntity):
         if last := await self.async_get_last_state():
             self.times = {end: dt_util.parse_datetime(str(last.attributes.get(end))) for end in self.times}
         if not self.times["otevreno"] and self.room and self.room.opening:
-            await self._find(self.room.opening)
+            self.times = await last_moves(self.hass, self.room.opening)
         if self.room and self.room.opening:
             self.async_on_remove(async_track_state_change_event(self.hass, self.room.opening, self._moved))
         await super().async_added_to_hass()
-
-    async def _find(self, entity_id: str) -> None:
-        start = dt_util.utcnow() - timedelta(days=10)
-        try:
-            found = await get_instance(self.hass).async_add_executor_job(state_changes_during_period, self.hass, start, None, entity_id, True)
-        except Exception:  # noqa: BLE001 - only a nicety, the next opening is remembered anyway
-            return
-        previous = None
-        for state in found.get(entity_id, []):
-            if state.state in ("on", "off") and previous not in (None, state.state):
-                self.times["otevreno" if state.state == "on" else "zavreno"] = state.last_changed
-            if state.state in ("on", "off"):
-                previous = state.state
 
     @callback
     def _moved(self, event: Event[EventStateChangedData]) -> None:

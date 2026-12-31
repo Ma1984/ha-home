@@ -240,10 +240,10 @@ ROOM = section(
                 "connected": entity("binary_sensor"),
                 "automation": entity("automation"),
                 "minutes": list_of(number(1, 1440, whole=True), low=1),
+                "auto_off": number(1, 1440, whole=True),
                 "empty_water": yes_no,
             },
             "entity",
-            "timer",
         ),
         "limits": section(LIMITS),
         "water": vol.Schema({vol.Required("entity"): entity("binary_sensor")}, extra=vol.ALLOW_EXTRA),
@@ -356,7 +356,7 @@ rooms: {}
 #    page: /dashboard-domov/loznice     # kam vede klepnutí
 #    dehumidifier:
 #      entity: switch.loznice_odvlhcovac
-#      timer: timer.loznice_odvlhcovac
+#      auto_off: 60                      # za kolik minut po zapnutí se sám vypne
 """
 
 

@@ -64,6 +64,7 @@ def test_save_keeps_backup(tmp_path: Path) -> None:
         (GOOD + "    page: bedroom\n", "není stránka"),
         (GOOD + "    opening: { entity: sensor.window }\n", "binary_sensor"),
         (GOOD + "    dehumidifier: { entity: switch.a, timer: timer.a, minutes: [0] }\n", "1. položka: čekám celé číslo 1 až 1440"),
+        (GOOD + "    dehumidifier: { entity: switch.a, auto_off: ano }\n", "auto_off"),
         (GOOD + "  bedroom:\n    name: Other\n", "je v souboru dvakrát, podruhé na řádku 5"),
         ("network:\n  rename:\n    - ['([', x]\n", "regulární výraz"),
         ("theme:\n  dark:\n    --card-background-color: red\n", "bez „--“"),

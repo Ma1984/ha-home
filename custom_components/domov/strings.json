@@ -44,6 +44,20 @@
           "description": "The whole new content of the file."
         }
       }
+    },
+    "turn_on_for": {
+      "name": "Turn on for a time",
+      "description": "Turns on the socket of a dehumidifier from domov.yaml and turns it off after the given time. When it is on, only the time changes.",
+      "fields": {
+        "entity_id": {
+          "name": "Socket",
+          "description": "A socket written as \"dehumidifier\" of a room."
+        },
+        "minutes": {
+          "name": "Minutes",
+          "description": "When it turns off."
+        }
+      }
     }
   }
 }

@@ -48,6 +48,20 @@
           "description": "Celý nový obsah souboru."
         }
       }
+    },
+    "turn_on_for": {
+      "name": "Zapnout na čas",
+      "description": "Zapne zásuvku odvlhčovače z domov.yaml a za zadanou dobu ji vypne. Když už běží, jen změní čas.",
+      "fields": {
+        "entity_id": {
+          "name": "Zásuvka",
+          "description": "Zásuvka zapsaná u pokoje jako „dehumidifier“."
+        },
+        "minutes": {
+          "name": "Minuty",
+          "description": "Za jak dlouho se vypne."
+        }
+      }
     }
   }
 }

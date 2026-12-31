@@ -13,7 +13,7 @@
  *   show: temperature
  */
 
-const VERSION = '0.9.1';
+const VERSION = '0.10.0';
 const BAD = ['unknown', 'unavailable', undefined, null, ''];
 const DAY = 86400000;
 const NBSP = '&nbsp;';
@@ -737,9 +737,12 @@ const VIEWS = {
     const device = r.get(id);
     const on = device?.state === 'on';
     const timer = r.get(d.timer);
+    // Without a timer of the user the integration turns the socket off, its sensor says when.
+    const own = d.timer ? undefined : r.get(room?.dehumidifier_end);
     const power = r.get(d.power);
     const old = (state) => Date.now() - new Date(state.last_changed) > limits.idle_seconds * 1000;
-    const end = on && timer?.state === 'active' && timer.attributes.finishes_at ? new Date(timer.attributes.finishes_at) : null;
+    const until = own ? own.state : timer?.state === 'active' ? timer.attributes.finishes_at : null;
+    const end = on && until && !isNaN(new Date(until)) ? new Date(until) : null;
     const idle = on && power && Number(power.state) < limits.idle_power && old(device) && old(power);
     let value = 'Offline';
     if (device?.state === 'off') {
@@ -757,18 +760,19 @@ const VIEWS = {
     if (on) {
       label = idle ? (r.is(d.connected, 'off') ? 'Zapnutý, ale nebere proud' : 'Zapnutý, ale neběží') : end ? `Běží do ${clock(end)}` : 'Běží bez časovače';
     } else {
-      const last = r.attr(d.automation, 'last_triggered');
+      const last = own?.attributes.naposledy || r.attr(d.automation, 'last_triggered');
       if (last) {
         label = `Naposledy ${dayName(new Date(last))} do ${clock(new Date(last))}`;
       }
     }
-    const [hours, minutes, seconds] = String(timer?.attributes.duration || '0:0:0').split(':').map(Number);
+    const [hours, minutes, seconds] = own ? [0, own.attributes.minut || 0, 0] : String(timer?.attributes.duration || '0:0:0').split(':').map(Number);
+    const run = (m) => (d.timer ? perform('timer.start', d.timer, { duration: `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}:00` }) : perform('domov.turn_on_for', id, { minutes: m }));
     return {
       entity: id, name: room?.dehumidifier ? room.dehumidifier.name || 'Odvlhčovač' : undefined, icon: null, value, label, color: idle ? 'orange' : on ? 'blue' : 'grey', tint: on && !idle, accent: ['orange', 'red', 'blue'],
       bar: end && !idle ? (100 * (end - Date.now())) / ((hours * 3600 + minutes * 60 + seconds) * 1000) : null, refresh: on ? 1 : 0,
       tap_action: { action: 'none' },
       controls: [
-        ...(d.minutes || [60, 120]).map((m) => ({ name: `${m} min`, wide: true, active: !!end && hours * 60 + minutes === m, tap_action: perform('timer.start', d.timer, { duration: `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}:00` }) })),
+        ...(d.timer || own ? d.minutes || [60, 120] : []).map((m) => ({ name: `${m} min`, wide: true, active: !!end && hours * 60 + minutes === m, tap_action: run(m) })),
         { icon: 'mdi:power', active: on, tap_action: perform('switch.toggle', id) },
       ],
     };

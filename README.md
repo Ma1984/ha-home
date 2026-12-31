@@ -11,7 +11,7 @@ Doplněk pro Home Assistant, který drží vzhled a nastavení domácích dashbo
 - **soubor `config/domov.yaml`** s hranicemi, velikostmi a doplňujícími údaji o pokojích, společný pro všechny dlaždice,
 - **výpočet klimatu pokojů** (vlhko a riziko plísně, trend, chladno a teplo, rozsahy dne) podle hranic ze stejného souboru,
 - **motiv Domov** (světlý i tmavý), který jde upravit ve stejném souboru,
-- **blueprinty** pro automatizace: upozornění na stav, časovač zásuvky (odvlhčovač, sušák), ovladač se stmíváním a barvami.
+- **blueprinty** pro automatizace: upozornění na stav, ovladač se stmíváním a barvami.
 
 ## Instalace
 
@@ -45,11 +45,17 @@ rooms:
     page: /dashboard-domov/loznice     # kam vede klepnutí; s nastaveným `dashboard` není potřeba
     dehumidifier:
       entity: switch.loznice_odvlhcovac
-      timer: timer.loznice_odvlhcovac
+      auto_off: 60                     # za kolik minut po zapnutí se sám vypne
     limits: { cold_below: 17, humid_above: 60 }
 ```
 
 Bez `area` platí jen to, co je u pokoje napsané: `name` (povinné), `icon`, `temperature`, `humidity`, `opening`, `dehumidifier`, `lights`, `air_quality`…
+
+### Odvlhčovač nebo sušák v zásuvce
+
+Zásuvka zapsaná jako `dehumidifier` se po zapnutí (z dlaždice, tlačítkem i z automatizace) sama vypne za `auto_off` minut, jinak za hodinu. Kdy to bude, říká senzor
+`sensor.domov_<pokoj>_odvlhcovac_do`. Odpočet přežije restart HA, a když zásuvka zrovna neodpovídá, doplněk ji zkouší vypnout každou minutu. Jinou dobu nastaví akce
+`domov.turn_on_for` (`entity_id`, `minutes`). Kdo chce vlastního pomocníka, napíše `timer: timer.…` a doplněk do zásuvky nezasahuje.
 
 ### Automatické stránky
 

@@ -353,3 +353,14 @@ test('a tile of a room finds its page on the dashboard from the settings', () =>
   assert.equal(path(), '/dashboard-test/bedroom');
   delete SETTINGS.dashboard;
 });
+
+test('a socket that the integration turns off', () => {
+  SETTINGS.rooms.dry = { name: 'Dry', dehumidifier: { entity: 'switch.dry' }, dehumidifier_end: 'sensor.dry_end' };
+  const model = (state, end, minut) => tile({ type: 'custom:domov-room', room: 'dry', show: 'dehumidifier' }, { 'switch.dry': state, 'sensor.dry_end': [end, { minut, naposledy: new Date().toISOString() }] }).model;
+  const on = model('on', new Date(Date.now() + 30 * 60000).toISOString(), 60);
+  assert.match(on.value, /^(30:00|29:5\d)$/); assert.match(on.label, /^Běží do/); assert.ok(on.bar > 49 && on.bar < 51);
+  assert.deepEqual(on.controls.map((button) => !!button.active), [true, false, true]);
+  assert.deepEqual([on.controls[1].tap_action.perform_action, on.controls[1].tap_action.target.entity_id, on.controls[1].tap_action.data.minutes], ['domov.turn_on_for', 'switch.dry', 120]);
+  assert.match(model('off', 'unknown', null).label, /^Naposledy dnes do/);
+  delete SETTINGS.rooms.dry;
+});

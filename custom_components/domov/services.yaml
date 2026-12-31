@@ -6,3 +6,20 @@ save_settings:
       selector:
         text:
           multiline: true
+turn_on_for:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: switch
+    minutes:
+      required: true
+      default: 60
+      selector:
+        number:
+          min: 1
+          max: 1440
+          unit_of_measurement: min
