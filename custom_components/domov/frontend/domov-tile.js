@@ -2350,8 +2350,8 @@ const PAGES = {
     ];
     const lights = (room.lights || []).filter((light) => free(light.entity)).map((light) => ({ ...device(light.entity), ...light }));
     const cameras = (room.cameras || []).filter(free).map((entity) => ({ type: 'picture-entity', entity, camera_view: 'auto', show_name: false, show_state: false, grid_options: { columns: 12, rows: 'auto' } }));
-    const devices = store.data.network.pages?.[room.name] || store.data.network.pages?.default;
-    const wifi = (room.wifi || []).filter((point) => free(point.entity)).map((point) => ({ type: 'custom:domov-network', show: 'point', name: 'Wi-Fi bod', ...point, ...(devices ? { tap_action: go(devices) } : {}), ...(SPARE.test(deviceName(hass, point.entity)) ? { optional: true } : {}) }));
+    const clientsPage = store.data.network.pages?.[room.name] || store.data.network.pages?.default;
+    const wifi = (room.wifi || []).filter((point) => free(point.entity)).map((point) => ({ type: 'custom:domov-network', show: 'point', name: 'Wi-Fi bod', ...point, ...(clientsPage ? { tap_action: go(clientsPage) } : {}), ...(SPARE.test(deviceName(hass, point.entity)) ? { optional: true } : {}) }));
     // Hidden warnings alone do not need a heading.
     const some = sensors.some((each) => !each.visibility);
     return {
