@@ -314,6 +314,7 @@ SETTINGS = section(
         ),
         "limits": limits,
         "comfort": section({"heating": comfort_limits, "rest": comfort_limits}, "heating"),
+        "dashboard": matching(re.compile(r"^[a-z0-9_-]+-[a-z0-9_-]+$"), "není adresa dashboardu, správně je třeba dashboard-domov"),
         "access": section({"users": list_of(matching(USER, "není ID uživatele. Je to 32 znaků z Nastavení → Osoby → Uživatelé")), "message": text}),
         "sources": section({"temperatures_today": entity("sensor"), "outdoor_air": entity("sensor"), "camera_visits": entity("sensor"), "weather": entity("weather"), "heating_season": entity("input_boolean", "binary_sensor", "switch")}),
         "rooms": table(matching(SLUG, "nemůže být klíč pokoje, smí mít jen malá písmena bez diakritiky, číslice a podtržítka"), room),

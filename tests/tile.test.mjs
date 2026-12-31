@@ -168,9 +168,9 @@ test('every card offers only its own settings, and what it suggests is valid', (
 
 test('the page of a room is made from the settings', async () => {
   const page = elements['ll-strategy-view-domov-room'];
-  const hass = { connection: { subscribeMessage: (send) => { send(SETTINGS); return Promise.resolve(); } } };
+  const hass = { states: {}, connection: { subscribeMessage: (send) => { send(SETTINGS); return Promise.resolve(); } } };
   const view = await page.generate({ room: 'bedroom' }, hass);
-  assert.deepEqual(view.sections.map((s) => s.cards.map((c) => c.show || c.heading)), [['Senzory', 'climate', 'opening']]);
+  assert.deepEqual(view.sections.map((s) => s.cards.filter((c) => !c.visibility).map((c) => c.show || c.heading)), [['Senzory', 'climate', 'opening']]);
   assert.equal((await page.generate({ room: 'bedroom', page: 'climate' }, hass)).sections[0].cards.length, 4);
   assert.equal(page.shouldRegenerate({ room: 'bedroom' }), false);
   await assert.rejects(page.generate({ room: 'attic' }, hass), /není v domov.yaml/);
@@ -178,11 +178,11 @@ test('the page of a room is made from the settings', async () => {
 
 test('the section of a room is offered in the editor', async () => {
   const section = elements['ll-strategy-section-domov-room'];
-  const hass = { connection: { subscribeMessage: (send) => { send(SETTINGS); return Promise.resolve(); } } };
+  const hass = { states: {}, connection: { subscribeMessage: (send) => { send(SETTINGS); return Promise.resolve(); } } };
   const stub = await section.getStubConfig(hass);
   assert.equal(stub.room, 'bedroom');
   const { cards } = await section.generate(stub, hass);
-  assert.deepEqual(cards.map((card) => card.show || card.heading), ['Senzory', 'climate', 'opening']);
+  assert.deepEqual(cards.filter((card) => !card.visibility).map((card) => card.show || card.heading), ['Senzory', 'climate', 'opening']);
   assert.equal(window.customStrategies[0].strategyType, 'section');
 });
 
@@ -224,7 +224,7 @@ test('a room can be an area of Home Assistant', () => {
   const of = (show, more = {}) => tile({ type: 'custom:domov-room', room: 'hall', show }, { ...states, ...more }, undefined, extra).model;
   assert.deepEqual([of('activity').name, of('activity').label, of('activity').color], ['Hala', 'Svítí světlo', 'amber']);
   assert.equal(of('activity', { 'binary_sensor.w': ['on', { device_class: 'window' }] }).label, 'Okno otevřené · Svítí světlo');
-  assert.deepEqual([of('temperature').value, of('temperature').label], ['17,0', 'Mírně chladno']);
+  assert.deepEqual([of('temperature').value.replace(/<[^>]*>/g, ''), of('temperature').label], ['17,0', 'Mírně chladno']);
   assert.equal(of('humidity').label, 'Vyvětrej: vlhko');
   assert.equal(of('opening').value, 'Zavřené');
   assert.match(of('air_quality').label, /doplň „air_quality“/);
@@ -246,8 +246,8 @@ const AREAS = {
     empty: { area_id: 'empty', name: 'Garáž' } },
   floors: { down: { floor_id: 'down', name: 'Přízemí', level: 0 }, up: { floor_id: 'up', name: 'Patro', level: 1 } },
   devices: { purifier: { area_id: 'kids' } },
-  entities: Object.fromEntries([['light.hall', 'hall'], ['climate.hall', 'hall'], ['binary_sensor.leak', 'hall'], ['light.kids', 'kids'], ['camera.kids', 'kids']].map(([id, area]) => [id, { entity_id: id, area_id: area }])
-    .concat(['fan.purifier', 'sensor.pm', 'sensor.filter_life'].map((id) => [id, { entity_id: id, device_id: 'purifier' }]))),
+  entities: Object.fromEntries([['light.hall', 'hall'], ['climate.hall', 'hall'], ['binary_sensor.leak', 'hall'], ['light.kids', 'kids'], ['camera.kids', 'kids'], ['binary_sensor.point', 'hall'], ['media_player.speaker', 'kids'], ['sensor.battery', 'kids']].map(([id, area]) => [id, { entity_id: id, area_id: area }])
+    .map(([id, entry]) => [id, id === 'binary_sensor.point' ? { ...entry, device_id: 'point' } : entry]).concat([['sensor.point_connected_devices', { entity_id: 'sensor.point_connected_devices', device_id: 'point' }]]).concat(['fan.purifier', 'sensor.pm', 'sensor.filter_life'].map((id) => [id, { entity_id: id, device_id: 'purifier' }]))),
 };
 const FAMILY = {
   'sensor.hall_t': '20', 'sensor.hall_h': '50', 'light.hall': ['on', { friendly_name: 'Hala - Lustr' }], 'binary_sensor.leak': ['off', { device_class: 'moisture' }], 'light.kids': ['off', { friendly_name: 'Dětský pokoj - Lampa' }], 'camera.kids': 'idle',
@@ -255,6 +255,7 @@ const FAMILY = {
   'fan.purifier': ['on', { friendly_name: 'Dětský pokoj - Čistička', preset_modes: ['auto', 'sleep'], preset_mode: 'auto', percentage: null, percentage_step: 33.3, supported_features: 57 }],
   'sensor.pm': ['4', { device_class: 'pm25' }], 'sensor.filter_life': ['20', { unit_of_measurement: '%' }], 'person.a': ['home', { friendly_name: 'Adam', device_trackers: ['device_tracker.a'] }], 'person.admin': ['unknown', { device_trackers: [] }],
   'weather.home': ['sunny', { temperature: 5 }],
+  'binary_sensor.point': ['on', { device_class: 'connectivity' }], 'sensor.point_connected_devices': '7', 'media_player.speaker': ['idle', { friendly_name: 'Dětský pokoj - Rádio' }], 'sensor.battery': ['80', { device_class: 'battery' }],
 };
 const house = (settings = {}, extra = {}) => ({
   states: Object.fromEntries(Object.entries(FAMILY).map(([id, value]) => [id, { entity_id: id, state: [].concat(value)[0], attributes: [].concat(value)[1] || {}, last_changed: new Date().toISOString() }])),
@@ -262,35 +263,59 @@ const house = (settings = {}, extra = {}) => ({
 });
 const cardsOf = (view) => view.sections.map((section) => section.cards.map((card) => card.show || card.heading || card.entity));
 
-test('the whole dashboard is made from areas, a page has only what the room has', async () => {
+const section = (type) => elements[`ll-strategy-section-domov-${type}`];
+
+test('automatic sections are made from areas, a room has only what is in it', async () => {
   globalThis.location = { pathname: '/dashboard-test/domu' };
-  const strategy = elements['ll-strategy-dashboard-domov'];
-  const { views } = await strategy.generate({ type: 'custom:domov' }, house({ rooms: {} }));
-  assert.deepEqual(views.map((view) => view.path), ['domu', 'klima', 'svetla', 'hall', 'kids', 'klima-hall']);
-  const of = (path) => views.find((view) => view.path === path);
-  assert.deepEqual(cardsOf(of('hall')), [['Senzory', 'climate', 'binary_sensor.leak', 'climate.hall'], ['Světla', 'light.hall']]);
-  assert.deepEqual(cardsOf(of('kids')), [['Světla', 'light.kids'], ['fan.purifier'], ['Kamera', 'camera.kids']]);
-  assert.deepEqual(of('domu').sections.map((section) => section.cards[0].heading), ['Souhrn', 'Patro', 'Přízemí']);
-  assert.deepEqual(of('domu').sections[0].cards[1].people.map((person) => person.name), ['Adam']);
-  assert.equal(of('domu').sections[1].cards[1].tap_action.navigation_path, '/dashboard-test/kids');
-  assert.ok(views.every((view) => view.theme === 'Domov'));
-  // Every card is one that the tiles accept.
-  for (const card of views.flatMap((view) => view.sections.flatMap((section) => section.cards)).filter((each) => each.type.startsWith('custom:domov'))) {
-    const el = new elements[card.type.slice(7)]();
-    el.setConfig(card);
-    el.hass = house({ rooms: {} });
-    assert.doesNotMatch(html(el), /class="error"/);
-  }
+  const room = async (key, rooms = {}) => (await section('room').generate({ room: key }, house({ rooms }))).cards;
+  const names = (cards) => cards.filter((card) => !card.visibility).map((card) => (card.show === 'point' ? 'wifi' : card.show || card.heading || card.entity));
+  assert.deepEqual(names(await room('hall')), ['Senzory', 'climate', 'binary_sensor.leak', 'climate.hall', 'Světla', 'light.hall', 'Wi-Fi', 'wifi']);
+  assert.deepEqual(names(await room('kids')), ['Světla', 'light.kids', 'fan.purifier', 'Kamera', 'camera.kids']);
+  const [battery] = (await room('kids')).filter((card) => card.visibility);
+  assert.deepEqual([battery.entity, battery.visibility[0].below], ['sensor.battery', 15]);
+  const kids = { kids: { area: 'kids', name: 'Děti', hide: ['camera.kids'], sections: [{ title: 'Čistička', cards: [{ type: 'tile', entity: 'fan.purifier' }] }] } };
+  assert.deepEqual(names(await room('kids', kids)), ['Světla', 'light.kids', 'Čistička', 'fan.purifier']);
+  assert.equal((await section('room').generate({ room: 'hall', page: 'graphs' }, house({ rooms: {} }))).cards.length, 2);
 });
 
-test('own pages, hidden rooms and devices, a new device appears', async () => {
-  const strategy = elements['ll-strategy-dashboard-domov'];
-  const rooms = { kids: { area: 'kids', name: 'Děti', hide: ['camera.kids'], sections: [{ title: 'Čistička', cards: [{ type: 'tile', entity: 'fan.purifier' }] }] } };
-  const config = { type: 'custom:domov', hide: ['hall'], views: [{ path: 'svetla', title: 'Moje světla' }, { path: 'kamera', title: 'Kamera' }] };
-  const { views } = await strategy.generate(config, house({ rooms }));
-  assert.deepEqual(views.map((view) => view.path), ['domu', 'svetla', 'kids', 'kamera']);
-  assert.equal(views[1].title, 'Moje světla');
-  assert.deepEqual(cardsOf(views[2]), [['Světla', 'light.kids'], ['Čistička', 'fan.purifier']]);
+test('sections of the whole house', async () => {
+  const of = async (show, extra = {}) => (await section('house').generate({ show, ...extra }, house({ rooms: {} }))).cards;
+  assert.deepEqual((await of('rooms')).map((card) => card.heading || card.room), ['Patro', 'kids', 'Přízemí', 'hall']);
+  assert.deepEqual((await of('rooms', { hide: ['kids'] })).map((card) => card.heading || card.room), ['Přízemí', 'hall']);
+  assert.equal((await of('rooms'))[1].tap_action.navigation_path, '/dashboard-test/kids');
+  assert.deepEqual((await of('climate')).map((card) => card.entity || card.room), ['climate.hall', 'hall']);
+  assert.deepEqual((await of('lights')).map((card) => `${card.place} ${card.name}`), ['Hala Lustr', 'Dětský pokoj Lampa']);
+  assert.deepEqual((await of('media')).map((card) => card.type), ['custom:domov-media', 'custom:domov-tile']);
+  const summary = await of('summary');
+  assert.deepEqual(summary.filter((card) => !card.visibility).map((card) => card.heading || card.show || card.entity || card.people?.[0].name), ['Souhrn', 'Adam', 'lights', 'media', 'temperature', 'weather.home']);
+  // Every card is one that the tiles accept.
+  for (const show of ['summary', 'rooms', 'climate', 'lights', 'media']) {
+    for (const { visibility, ...card } of (await of(show)).filter((each) => each.type.startsWith('custom:domov'))) {
+      const el = new elements[card.type.slice(7)]();
+      el.setConfig(card);
+      el.hass = house({ rooms: {} });
+      assert.doesNotMatch(html(el), /class="error"/);
+    }
+  }
+  assert.equal(section('house').shouldRegenerate({ show: 'rooms' }), false);
+});
+
+test('tiles of the whole house', () => {
+  const of = (show, more = {}) => tile({ type: 'custom:domov-house', show }, { ...FAMILY, ...more }, undefined, AREAS).model;
+  assert.deepEqual([of('lights').label, of('lights').color], ['1 rozsvícené', 'amber']);
+  assert.equal(of('lights', { 'light.hall': 'off' }).label, 'Vše zhasnuto');
+  assert.equal(of('media').label, 'Nic nehraje');
+  assert.equal(of('media', { 'media_player.speaker': ['playing', { friendly_name: 'Dětský pokoj - Rádio' }] }).label, 'Hraje Rádio');
+  assert.deepEqual([of('temperature').value.replace(/<[^>]*>/g, ''), of('temperature').label, of('temperature').color], ['20,0°', 'Vlhkost 50 %', 'grey']);
+});
+
+test('times of a window come from the sensor of Domov', () => {
+  const at = (minutes) => new Date(Date.now() - minutes * 6e4).toISOString();
+  const settings = { rooms: { hall: { name: 'Hala', opening: { entity: 'binary_sensor.w' }, opening_times: 'sensor.w' } } };
+  SETTINGS.rooms.hall = settings.rooms.hall;
+  const model = tile({ type: 'custom:domov-room', room: 'hall', show: 'opening' }, { 'binary_sensor.w': 'off', 'sensor.w': ['x', { otevreno: at(1500), zavreno: at(1490) }] }).model;
+  delete SETTINGS.rooms.hall;
+  assert.match(model.label, /otevřené 10 minut/);
 });
 
 test('fan, thermostat and mower', () => {

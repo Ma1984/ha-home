@@ -16,9 +16,10 @@ from homeassistant.components.frontend import add_extra_js_url, remove_extra_js_
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_THEMES_UPDATED, Platform
-from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import config_validation as cv, entity_registry as er, issue_registry as ir
+from homeassistant.helpers import area_registry as ar, config_validation as cv, device_registry as dr, entity_registry as er, issue_registry as ir
+from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.service import async_register_admin_service
@@ -26,7 +27,8 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
-from . import blueprints, theme
+from . import blueprints, pages, theme
+from .rooms import async_rooms
 from .const import DOMAIN, ISSUE_INVALID, ISSUE_SUSPICIOUS, SETTINGS_FILE, SIGNAL_SENSORS, SIGNAL_UPDATED, STATIC_URL, TILE_FILE, WATCH_SECONDS
 from .review import async_review, async_review_users
 from .settings import SettingsError, SettingsFile
@@ -35,7 +37,7 @@ _LOGGER = logging.getLogger(__name__)
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 FRONTEND_DIR = Path(__file__).parent / "frontend"
 PLATFORMS = [Platform.SENSOR]
-ROOM_SENSORS = ("mold_risk", "humidity_trend", "temperature_status")
+ROOM_SENSORS = ("mold_risk", "humidity_trend", "temperature_status", "opening_times")
 
 
 @dataclass
@@ -123,9 +125,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: DomovConfigEntry) -> boo
 
     async def started(_hass: HomeAssistant) -> None:
         await async_review_settings(hass, entry)
+        await pages.async_add_pages(hass, entry.runtime_data.settings)
 
     entry.async_on_unload(async_at_started(hass, started))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    async def areas_changed() -> None:
+        """A new area, or a device moved to another one."""
+        async_dispatcher_send(hass, SIGNAL_UPDATED)
+        if hass.is_running:
+            await pages.async_add_pages(hass, entry.runtime_data.settings)
+
+    changed = Debouncer(hass, _LOGGER, cooldown=10, immediate=False, function=areas_changed)
+    entry.async_on_unload(changed.async_shutdown)
+
+    @callback
+    def registry_updated(event: Event[Any]) -> None:
+        if event.event_type == ar.EVENT_AREA_REGISTRY_UPDATED or "area_id" in event.data.get("changes", {}):
+            changed.async_schedule_call()
+
+    for event_type in (ar.EVENT_AREA_REGISTRY_UPDATED, dr.EVENT_DEVICE_REGISTRY_UPDATED, er.EVENT_ENTITY_REGISTRY_UPDATED):
+        entry.async_on_unload(hass.bus.async_listen(event_type, registry_updated))
     return True
 
 
@@ -193,6 +213,7 @@ async def async_load_settings(hass: HomeAssistant, entry: DomovConfigEntry, forc
         await store.async_save(settings)
     if hass.is_running:
         await async_review_settings(hass, entry)
+        await pages.async_add_pages(hass, settings)
 
 
 async def async_save_settings(hass: HomeAssistant, entry: DomovConfigEntry, text: str) -> None:
@@ -210,7 +231,7 @@ def with_own_sensors(hass: HomeAssistant, settings: dict[str, Any]) -> dict[str,
         return registry.async_get_entity_id("sensor", DOMAIN, unique_id)
 
     rooms = {}
-    for key, room in (settings.get("rooms") or {}).items():
+    for key, room in async_rooms(hass, settings).items():
         extra = {name: entity_id for name in ROOM_SENSORS if name not in room and (entity_id := own(f"{key}_{name}"))}
         rooms[key] = {**extra, **room}
     sources = settings.get("sources") or {}

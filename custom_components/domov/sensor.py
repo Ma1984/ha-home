@@ -9,11 +9,12 @@ import logging
 from typing import Any
 
 from homeassistant.components.recorder import get_instance
+from homeassistant.components.recorder.history import state_changes_during_period
 from homeassistant.components.recorder.statistics import statistics_during_period
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.const import MATCH_ALL
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, callback
-from homeassistant.helpers import area_registry as ar, entity_registry as er
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -24,6 +25,7 @@ from homeassistant.util import dt as dt_util
 from . import DomovConfigEntry
 from .climate_math import DAMP_STATES, Trend, comfort, dampness, day_range, hour_change, trend_text
 from .const import DOMAIN, SIGNAL_CLIMATE, SIGNAL_SENSORS, SIGNAL_UPDATED
+from .rooms import async_rooms
 
 _LOGGER = logging.getLogger(__name__)
 ROOM_LIMIT = 65
@@ -39,6 +41,7 @@ class Room:
     name: str
     temperature: str | None
     humidity: str | None
+    opening: str | None
     limits: dict[str, float]
     steam: bool
     own: set[str]
@@ -47,22 +50,22 @@ class Room:
 
 def read_rooms(hass: HomeAssistant, settings: dict[str, Any]) -> dict[str, Room]:
     """Rooms from domov.yaml. What the user calculates in another sensor is not calculated again."""
-    areas = ar.async_get(hass)
     rooms = {}
-    for key, spec in (settings.get("rooms") or {}).items():
-        area = areas.async_get_area(spec["area"]) if spec.get("area") else None
-        temperature = spec.get("temperature") or (area.temperature_entity_id if area else None)
-        humidity = spec.get("humidity") or (area.humidity_entity_id if area else None)
+    for key, spec in async_rooms(hass, settings).items():
+        temperature, humidity, opening = spec.get("temperature"), spec.get("humidity"), spec.get("opening") or {}
         own = set()
         if humidity:
             own |= {"mold_risk", "humidity_trend"}
         if temperature and settings.get("comfort"):
             own.add("temperature_status")
+        if opening and "memory" not in opening:
+            own.add("opening_times")
         rooms[key] = Room(
             key,
-            spec.get("name") or (area.name if area else key),
+            spec.get("name", key),
             temperature,
             humidity,
+            opening.get("entity"),
             {"humid_above": ROOM_LIMIT, "corner_humid_above": CORNER_LIMIT, **(settings.get("limits") or {}), **(spec.get("limits") or {})},
             spec.get("steam", False),
             {name for name in own if name not in spec},
@@ -190,7 +193,7 @@ class Climate:
 async def async_setup_entry(hass: HomeAssistant, entry: DomovConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback) -> None:
     """Create sensors of the rooms and keep them in line with domov.yaml."""
     climate = Climate(hass, entry)
-    kinds: dict[str, type[RoomSensor]] = {"mold_risk": DampSensor, "humidity_trend": TrendSensor, "temperature_status": ComfortSensor}
+    kinds: dict[str, type[RoomSensor]] = {"mold_risk": DampSensor, "humidity_trend": TrendSensor, "temperature_status": ComfortSensor, "opening_times": OpeningSensor}
     present: dict[str, DomovSensor] = {}
 
     @callback
@@ -348,6 +351,54 @@ class ComfortSensor(RoomSensor):
         self._attr_available = temperature is not None and limits is not None
         if temperature is not None and limits is not None:
             self._attr_native_value = comfort(temperature, limits)
+
+
+class OpeningSensor(RoomSensor, RestoreEntity):
+    """When the window or door was opened and closed for the last time."""
+
+    suffix = "otevreno"
+    title = "naposledy otevřeno"
+    _attr_icon = "mdi:window-open-variant"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    async def async_added_to_hass(self) -> None:
+        """Remember the times, on the first start find them in the history."""
+        self.times: dict[str, datetime | None] = {"otevreno": None, "zavreno": None}
+        if last := await self.async_get_last_state():
+            self.times = {end: dt_util.parse_datetime(str(last.attributes.get(end))) for end in self.times}
+        if not self.times["otevreno"] and self.room and self.room.opening:
+            await self._find(self.room.opening)
+        if self.room and self.room.opening:
+            self.async_on_remove(async_track_state_change_event(self.hass, self.room.opening, self._moved))
+        await super().async_added_to_hass()
+
+    async def _find(self, entity_id: str) -> None:
+        start = dt_util.utcnow() - timedelta(days=10)
+        try:
+            found = await get_instance(self.hass).async_add_executor_job(state_changes_during_period, self.hass, start, None, entity_id, True)
+        except Exception:  # noqa: BLE001 - only a nicety, the next opening is remembered anyway
+            return
+        previous = None
+        for state in found.get(entity_id, []):
+            if state.state in ("on", "off") and previous not in (None, state.state):
+                self.times["otevreno" if state.state == "on" else "zavreno"] = state.last_changed
+            if state.state in ("on", "off"):
+                previous = state.state
+
+    @callback
+    def _moved(self, event: Event[EventStateChangedData]) -> None:
+        old, new = event.data["old_state"], event.data["new_state"]
+        # Only a real move counts, not a sensor that came back after an outage.
+        if old and new and {old.state, new.state} == {"on", "off"}:
+            self.times["otevreno" if new.state == "on" else "zavreno"] = new.last_changed
+            self._show()
+
+    @callback
+    def calculate(self) -> None:
+        """The state is the last opening."""
+        self._attr_available = self.room is not None
+        self._attr_native_value = self.times["otevreno"]
+        self._attr_extra_state_attributes = {end: when.isoformat() if when else None for end, when in self.times.items()}
 
 
 class TodaySensor(DomovSensor):

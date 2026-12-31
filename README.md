@@ -5,8 +5,8 @@
 
 Doplněk pro Home Assistant, který drží vzhled a nastavení domácích dashboardů na jednom místě. Obsahuje:
 
-- **8 karet** ve stejném vzhledu (pokoj, zařízení, tlačítko, přehrávač, síť…), každá má v editoru jen svoje pole,
-- **celý dashboard „Domov“** složený z oblastí v HA: přehled, klima, světla a stránka každého pokoje,
+- **9 karet** ve stejném vzhledu (pokoj, zařízení, tlačítko, přehrávač, síť…), každá má v editoru jen svoje pole,
+- **automatické stránky** složené z oblastí v HA: přehled, klima, světla, televize a hudba a stránka každého pokoje, dál upravitelné tužkou,
 - **sekci „Domov – Pokoj“**, která složí karty pokoje sama a jde převést na běžnou,
 - **soubor `config/domov.yaml`** s hranicemi, velikostmi a doplňujícími údaji o pokojích, společný pro všechny dlaždice,
 - **výpočet klimatu pokojů** (vlhko a riziko plísně, trend, chladno a teplo, rozsahy dne) podle hranic ze stejného souboru,
@@ -51,28 +51,29 @@ rooms:
 
 Bez `area` platí jen to, co je u pokoje napsané: `name` (povinné), `icon`, `temperature`, `humidity`, `opening`, `dehumidifier`, `lights`, `air_quality`…
 
-### Automatický dashboard
+### Automatické stránky
 
-Nastavení → Dashboardy → Přidat dashboard → **Domov**. Víc není potřeba: stránky vzniknou z oblastí a nový pokoj nebo zařízení přibude samo.
-Každý pokoj má stejné pořadí a ukáže jen to, co v něm je:
+1. Nastavení → Dashboardy → Přidat dashboard → **Nový dashboard od začátku**, adresa třeba `dashboard-domov`.
+2. Do `domov.yaml` napište `dashboard: dashboard-domov`.
 
-senzory (teplota a vlhkost, okno, čidlo vody, termostat) → světla → odvlhčovač → ventilátor nebo čistička → sekačka → kamera → vlastní `sections`
+Doplněk do něj založí stránky Domů, Klima, Světla, Odvlhčovače, Televize a hudba a jednu pro každý pokoj. Jsou to **obyčejné stránky s automatickými sekcemi**:
 
-Přehled je rozdělený podle pater, když je má každý pokoj. Oblast, ve které nic z toho není, se vynechá.
+- co je v automatické sekci, mění se samo podle oblastí v HA,
+- vedle ní jde tužkou přidat vlastní sekce a karty, přesouvat je a mazat,
+- automatickou sekci jde v jejím menu převést na ruční,
+- pro nový pokoj přibude stránka sama; co už existuje, doplněk nemění, a smazaná stránka se nevrátí.
 
-```yaml
-strategy:
-  type: custom:domov
-  hide: [garaz]                # oblasti, které na dashboard nepatří
-  views:                       # vlastní stránky; stránka se stejnou „path“ nahradí automatickou
-    - title: Kamera
-      path: kamera
-      type: sections
-      sections: []
-```
+Každý pokoj má stejné pořadí a ukáže jen to, co v něm je: závady → teplota a vlhkost, okno, kvalita vzduchu, čidlo vody, termostat → světla → odvlhčovač →
+ventilátor nebo čistička → kamera → Wi-Fi bod → vlastní `sections`. Vedle jsou grafy za 24 hodin. Závada je slabá baterie nebo čidlo, které neodpovídá, a ukáže se,
+jen když nastane.
 
-Zařízení, které na stránku nepatří (kontrolka ventilátoru, LED routeru), se skryje v HA u entity, nebo v `domov.yaml` položkou `hide: [light.kontrolka]` u pokoje.
+Zařízení, které na stránku nepatří (kontrolka ventilátoru, LED routeru), se skryje v HA u entity, nebo v `domov.yaml` u pokoje položkou `hide: [light.kontrolka]`.
 Co je v `sections` pokoje, se podruhé neukáže.
+
+| Sekce | Co ukazuje |
+|---|---|
+| `custom:domov-room` + `room` | pokoj; `page: graphs` jen grafy, `page: climate` teplota a vlhkost s grafy |
+| `custom:domov-house` + `show` | `summary` souhrn · `rooms` místnosti podle pater · `climate` · `lights` · `dehumidifiers` · `media`; `hide: [garaz]` vynechá pokoje |
 
 ### Nová stránka pokoje
 
@@ -87,13 +88,14 @@ Dokud je sekce automatická, mění se sama podle oblasti a `domov.yaml`. Po př
 
 ### Klima pokojů
 
-Pro každý pokoj s čidlem vlhkosti nebo teploty z `domov.yaml` vytvoří doplněk senzory. Dlaždice si je berou samy, nic se nikam nezapisuje.
+Pro každý pokoj z `domov.yaml` a každou oblast, která má v HA vybraný teploměr nebo vlhkoměr, vytvoří doplněk senzory. Dlaždice si je berou samy, nic se nikam nezapisuje.
 
 | Senzor | Co říká |
 |---|---|
 | `sensor.domov_<pokoj>_vlhko` | V pořádku · Zvýšená · Vysoká – vyvětrej · Vysoká – zapni odvlhčovač |
 | `sensor.domov_<pokoj>_trend_vlhkosti` | jak rychle vlhkost stoupá nebo klesá |
 | `sensor.domov_<pokoj>_teplota_stav` | 0 v pořádku, ±1 mírně, ±2 moc chladno nebo teplo; jen když je v souboru `comfort` |
+| `sensor.domov_<pokoj>_otevreno` | kdy se okno nebo dveře naposledy otevřely, v atributech i kdy se zavřely |
 | `sensor.domov_dnes` | v atributech rozsah teploty a vlhkosti dne a změna teploty za hodinu pro všechny pokoje |
 
 ```yaml
@@ -126,7 +128,7 @@ Nic z toho není potřeba. Senzor zapsaný tady má přednost před tím, co si 
 | pokoj | `temperature_status` | 0 v pořádku, ±1 mírně, ±2 moc chladno nebo teplo | senzor doplňku podle `comfort`, jinak hranice `cold_below` a `warm_above` |
 | pokoj | `mold_risk` | text začínající „Vysoká“, případně se slovem „vyvětrej“ | senzor doplňku |
 | pokoj | `humidity_trend` | „Stoupá…“, „Klesá…“ nebo „Beze změny“ | senzor doplňku |
-| okno | `opening: memory` | začátek názvu pomocníků `input_datetime.…_otevreno` a `…_zavreno` | jen otevřené/zavřené |
+| okno | `opening: memory` | začátek názvu pomocníků `input_datetime.…_otevreno` a `…_zavreno` | senzor doplňku |
 | `sources` | `temperatures_today` | atributy `<pokoj>`, `<pokoj>_vlhkost` s rozsahem dne, `<pokoj>_zmena` °C/h | senzor doplňku |
 | `sources` | `outdoor_air` | atributy `color`, `icon_num` | slovo o počasí |
 | `sources` | `camera_visits` | atribut `navstevy`: seznam `id`, `od`, `do` z Frigate | obrázek entity |
@@ -141,6 +143,7 @@ Ve výběru karet jsou pod názvem „Domov – …“. Když tam vyberete entit
 | Karta | Co ukazuje | Hlavní nastavení |
 |---|---|---|
 | `domov-room` | něco z pokoje (oblasti) | `room`, `show` |
+| `domov-house` | celý dům: teplota, světla, co hraje, odvlhčovače | `show` |
 | `domov-device` | zařízení, pozná se podle entity | `entity`, `place` |
 | `domov-button` | nízké tlačítko | `entity` nebo `tap_action`, `confirm`, `lock` |
 | `domov-media` | přehrávač nebo jen hlasitost | `entity`, `show`, `place`, `volume` |
