@@ -325,3 +325,15 @@ test('unknown devices in the network', () => {
   assert.match(at({ bez_jmena: [phone] }).html, /<option value="iPhone · EE:FF">iPhone · 10\.0\.0\.7</);
   assert.equal(at({ bez_jmena: [phone] }, { entities: { 'device_tracker.a': { device_id: 'd' } }, devices: { d: { name_by_user: 'Eli' } } }).model.value, 'Žádná');
 });
+
+test('what used to need a helper', () => {
+  const tv = { type: 'custom:domov-tile', entity: 'media_player.tv', volume_row: { entity: 'media_player.tv', max: 14, buttons: [{ icon: 'mdi:volume-high', active: { entity: 'media_player.tv.is_volume_muted', state: 'true' }, tap_action: { action: 'more-info' } }] } };
+  const row = tile(tv, { 'media_player.tv': ['on', { volume_level: 0.14, is_volume_muted: true }] }).model.volume_row;
+  assert.deepEqual([row.slider.value, row.slider.max, row.after[0].tap_action.data.volume_level, row.before[0].tap_action.data.volume_level, row.after[1].active], [14.000000000000002, 14, 0.14, 0.13, true]);
+  const people = (state) => tile({ type: 'custom:domov-people', people: [{ entity: 'person.a', name: 'A', place: 'sensor.phone' }] }, { 'person.a': state, 'sensor.phone': ['Long 1', { Locality: 'Hlučín' }] }).model.people[0].place;
+  assert.deepEqual([people('home'), people('not_home'), people('Práce')], ['Doma', 'Hlučín', 'Práce']);
+  SETTINGS.sources.outdoor_air = 'sensor.aqi';
+  const outside = (aqi) => tile({ type: 'custom:domov-device', entity: 'weather.home' }, { 'weather.home': ['cloudy', { temperature: 5 }], 'sensor.aqi': aqi }).model;
+  assert.deepEqual([outside('52').badge, outside('52').label, outside('160').color, outside('unknown').label], [{ number: 2, color: 'light-green' }, 'Čistý vzduch', 'orange', 'Bez údajů']);
+  delete SETTINGS.sources.outdoor_air;
+});

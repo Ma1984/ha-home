@@ -83,7 +83,7 @@ v pokoji, jinak „Odvlhči“. Bez `weather` rozhoduje jen vlhkost v pokoji.
 | prach PM10 (µg/m³) | 20 | 40 | 50 | 100 |
 | CO₂ (ppm) | 800 | 1000 | 1400 | 2000 |
 
-Další nepovinné `sources`: `outdoor_air` (atributy `color`, `icon_num`) ukáže u počasí kvalitu vzduchu venku, `camera_visits` (atribut `navstevy`: seznam `id`, `od`, `do`
+Další nepovinné `sources`: `outdoor_air` (senzor s americkým indexem AQI) ukáže u počasí kvalitu vzduchu venku, `camera_visits` (atribut `navstevy`: seznam `id`, `od`, `do`
 z Frigate) dá kartě kamery jednotlivé návštěvy. `offline_names:` mění názvy v kartě nedostupného zařízení.
 
 ## Karty

@@ -13,7 +13,7 @@
  *   humidity: sensor.bedroom_humidity
  */
 
-const VERSION = '1.0.1';
+const VERSION = '1.0.2';
 const BAD = ['unknown', 'unavailable', undefined, null, ''];
 const DAY = 86400000;
 const NBSP = '&nbsp;';
@@ -528,6 +528,14 @@ const cornerHumidity = (t, h, outdoor) => {
   const corner = outdoor + (t - outdoor) * 0.7;
   return h * Math.exp((17.62 * t) / (243.12 + t) - (17.62 * corner) / (243.12 + corner));
 };
+/** Air outside by the American index (AQI), when the sensor has no colour of its own. */
+const airOutside = (index) => {
+  if (isNaN(index)) {
+    return {};
+  }
+  const level = 1 + [50, 100, 150, 200].filter((limit) => index > limit).length;
+  return { icon_num: `${level}`, color: POLLUTION_LEVELS[level][1] };
+};
 const damp = new Set();
 /** Too humid? In the room, or in its coldest corner. Airing helps only when there is less water outside. Where people cook or have a shower, only the lowest humidity of the last hour counts. */
 const dampness = (r, { temperature, humidity, steam }, limits) => {
@@ -553,6 +561,16 @@ const comfort = (r, t, limits) => {
   return t < tooCold ? -2 : t < cold ? -1 : t > tooWarm ? 2 : t > warm ? 1 : 0;
 };
 
+/** Zone, else the town from the phone (attribute "Locality" of its geocoded location). */
+const placeOf = (r, { entity: person, place }) => {
+  const zone = r.state(person);
+  const town = place && r.attr(place, 'Locality');
+  if (town && ['not_home', 'unknown', 'unavailable'].includes(zone)) {
+    return town;
+  }
+  const where = r.state(town || !place ? person : place);
+  return PLACES[where] || where || '?';
+};
 const PLACES = { home: 'Doma', not_home: 'Pryč', unknown: '?', unavailable: '?' };
 const CONDITION_NAMES = {
   'clear-night': 'Jasno', cloudy: 'Zataženo', exceptional: 'Výstraha', fog: 'Mlha', hail: 'Kroupy', lightning: 'Bouřka', 'lightning-rainy': 'Bouřka s deštěm', partlycloudy: 'Polojasno',
@@ -747,11 +765,11 @@ const VIEWS = {
   weather: ({ r, s, c }) => {
     const weather = r.get(c.entity);
     const source = c.air_quality || s.sources.outdoor_air;
-    const air = r.get(source)?.attributes || {};
+    const air = { ...airOutside(r.num(source)), ...r.get(source)?.attributes };
     const warn = !!air.color && !['green', 'light-green'].includes(air.color);
     const icons = { partlycloudy: 'weather-partly-cloudy', 'clear-night': 'weather-night', exceptional: 'alert-circle-outline' };
     const { temperature: t, humidity: h } = weather?.attributes || {};
-    const level = Number((air.icon_num || '').replace(/[^0-9]/g, ''));
+    const level = Number(String(air.icon_num || '').replace(/[^0-9]/g, ''));
     return {
       name: 'Venku', icon: `mdi:${icons[weather?.state] || `weather-${weather?.state}`}`, value: t == null ? '?' : Math.round(t), unit: '°C',
       side: h == null ? '' : `${Math.round(h)} %`, label: !source ? CONDITION_NAMES[weather?.state] || NBSP : !air.color ? 'Bez údajů' : warn ? 'Znečištěný vzduch' : 'Čistý vzduch',
@@ -925,7 +943,7 @@ const VIEWS = {
   person: ({ r, s, c }) => ({
     layout: 'people',
     people: (c.people || []).map((p) => ({ entity: p.entity, name: p.name, picture: r.attr(p.entity, 'entity_picture'), home: r.is(p.entity, 'home'),
-      place: (PLACES[r.state(p.place || p.entity)] || r.state(p.place || p.entity) || '?').replace(new RegExp(c.shorten || '^$'), '$1') || '?' })),
+      place: placeOf(r, p).replace(new RegExp(c.shorten || '^$'), '$1') || '?' })),
   }),
 
   /** Picture of an image or camera entity. With the sensor "camera_visits" it is a visit from Frigate; "index" 0 is the latest one. */
@@ -942,7 +960,7 @@ const VIEWS = {
       return { layout: 'photo', label: 'Zatím nikdo' };
     }
     const [from, to] = [new Date(visit.od * 1000), new Date(visit.do * 1000)];
-    return { layout: 'photo', image: `/api/frigate/notifications/${visit.id}/snapshot.jpg?bbox=0`,
+    return { layout: 'photo', ...(c.entity ? {} : { tap_action: { action: 'photo' } }), image: `/api/frigate/notifications/${visit.id}/snapshot.jpg?bbox=0`,
       label: `${upperFirst(dayName(from))} ${clock(from)}${clock(from) === clock(to) ? '' : ` – ${clock(to)}`}` };
   },
 
@@ -1365,12 +1383,15 @@ class DomovTile extends HTMLElement {
     model.tint = c.tint === undefined ? model.tint : typeof c.tint === 'boolean' ? c.tint : e.isJs(c.tint) ? !!e.js(c.tint) : e.holds({ if: c.tint });
     if (c.volume_row) {
       const v = c.volume_row;
-      const value = r.num(v.entity) || 0;
+      const player = v.entity.startsWith('media_player.');
       const [domain] = v.entity.split('.');
+      const value = (player ? r.attr(v.entity, 'volume_level') * 100 : r.num(v.entity)) || 0;
+      const [min, max] = [v.min ?? r.attr(v.entity, 'min') ?? 0, v.max ?? r.attr(v.entity, 'max') ?? 100];
+      const step = (delta) => (player ? perform('media_player.volume_set', v.entity, { volume_level: Math.max(min, Math.min(max, Math.round(value) + delta)) / 100 }) : perform(`${domain}.${delta > 0 ? 'increment' : 'decrement'}`, v.entity));
       model.volume_row = {
-        slider: { value, min: v.min ?? r.attr(v.entity, 'min') ?? 0, max: v.max ?? r.attr(v.entity, 'max') ?? 100, color: 'blue', text: `${Math.round(value)}`, set: (n) => [domain, 'set_value', { value: n }, { entity_id: v.entity }] },
-        before: [{ icon: 'mdi:minus', tap_action: perform(`${domain}.decrement`, v.entity) }],
-        after: [{ icon: 'mdi:plus', tap_action: perform(`${domain}.increment`, v.entity) }, ...list(v.buttons || [])],
+        slider: { value, min, max, color: 'blue', text: `${Math.round(value)}`, set: (n) => (player ? [domain, 'volume_set', { volume_level: n / 100 }, { entity_id: v.entity }] : [domain, 'set_value', { value: n }, { entity_id: v.entity }]) },
+        before: [{ icon: 'mdi:minus', tap_action: step(-1) }],
+        after: [{ icon: 'mdi:plus', tap_action: step(1) }, ...list(v.buttons || [])],
       };
     }
     model.tap_action = e.tap(c.tap_action) || model.tap_action || (entity ? more() : { action: 'none' });
@@ -1533,10 +1554,28 @@ class DomovTile extends HTMLElement {
       this.dispatchEvent(new CustomEvent('hass-notification', { detail: { message: this.config.restricted_message || store.data.access.message }, bubbles: true, composed: true }));
       return;
     }
+    if (action?.action === 'photo') {
+      this.showPhoto(this.model.image);
+      return;
+    }
     const resolved = this.model.evaluator.action(action);
     if (resolved && resolved.action !== 'none') {
       this.dispatchEvent(new CustomEvent('hass-action', { detail: { config: { entity: this.model.entity, tap_action: resolved }, action: 'tap' }, bubbles: true, composed: true }));
     }
+  }
+
+  /** The whole picture over the page, a tap or Esc closes it. */
+  showPhoto(image) {
+    const dialog = document.createElement('dialog');
+    dialog.style.cssText = 'padding:0;border:0;max-width:100vw;max-height:100vh;background:none;';
+    const picture = document.createElement('img');
+    picture.src = image;
+    picture.style.cssText = 'display:block;max-width:100vw;max-height:100vh;';
+    dialog.append(picture);
+    dialog.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('close', () => dialog.remove());
+    document.body.append(dialog);
+    dialog.showModal();
   }
 
   bind() {
@@ -2280,7 +2319,7 @@ const FIELDS = {
   buttons: buttonsField, controls: buttonsField,
   volume_row: (check, value, where) => {
     check.keys(value, ['entity', 'min', 'max', 'buttons'], where);
-    check.entity(value.entity, where, 'input_number');
+    check.entity(value.entity, where, 'input_number', 'number', 'media_player');
     value.buttons === undefined || buttonsField(check, value.buttons, where);
   },
   people: (check, value, where) => (Array.isArray(value) ? value : check.fail(where, 'čekám seznam (každá položka začíná pomlčkou)')).forEach((person) => {
