@@ -275,6 +275,7 @@ test('automatic sections are made from areas, a room has only what is in it', as
   assert.deepEqual([battery.entity, battery.visibility[0].below], ['sensor.battery', 15]);
   const kids = { kids: { area: 'kids', name: 'Děti', hide: ['camera.kids'], sections: [{ title: 'Čistička', cards: [{ type: 'tile', entity: 'fan.purifier' }] }] } };
   assert.deepEqual(names(await room('kids', kids)), ['Světla', 'light.kids', 'Čistička', 'fan.purifier']);
+  assert.ok(!names(await room('hall', { hall: { area: 'hall', hide: ['binary_sensor.leak'] } })).includes('binary_sensor.leak'));
   assert.equal((await section('room').generate({ room: 'hall', page: 'graphs' }, house({ rooms: {} }))).cards.length, 2);
 });
 

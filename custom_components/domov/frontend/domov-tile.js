@@ -13,7 +13,7 @@
  *   show: temperature
  */
 
-const VERSION = '0.8.1';
+const VERSION = '0.8.2';
 const BAD = ['unknown', 'unavailable', undefined, null, ''];
 const DAY = 86400000;
 const NBSP = '&nbsp;';
@@ -465,7 +465,8 @@ const findRoom = (hass, key) => {
   }
   const shown = (entity) => !own.hide.includes(entity);
   const lists = Object.fromEntries(DEVICE_LISTS.map((name) => [name, (name === 'fans' ? fans : room[name])?.filter(shown)]).filter(([, list]) => list));
-  return { ...room, ...lists, ...(room.lights ? { lights: room.lights.filter((light) => shown(light.entity)) } : {}), ...(room.wifi ? { wifi: room.wifi.filter((point) => shown(point.entity)) } : {}) };
+  const single = Object.fromEntries(['opening', 'water'].filter((name) => room[name] && !shown(room[name].entity)).map((name) => [name, undefined]));
+  return { ...room, ...single, ...lists, ...(room.lights ? { lights: room.lights.filter((light) => shown(light.entity)) } : {}), ...(room.wifi ? { wifi: room.wifi.filter((point) => shown(point.entity)) } : {}) };
 };
 
 /** Rooms to choose from: the ones in domov.yaml and then areas that are not among them. */
@@ -2310,6 +2311,9 @@ const deviceName = (hass, id) => {
 /** A Wi-Fi point that is off most of the time. */
 const SPARE = /z[aá]lo[zž]n[ií]|spare|backup/i;
 
+/** A thermostat shows its temperature itself, the same number next to it would say nothing new. */
+const measured = (room) => room.temperature && (room.humidity || !room.thermostats?.length);
+
 /** Low batteries and devices that do not respond. The cards are always there and Home Assistant shows them only when something is wrong. */
 const troubles = (hass, room, place) => {
   const watched = [room.temperature, room.opening?.entity, room.water?.entity, room.dehumidifier?.entity, ...(room.thermostats || [])].filter(Boolean);
@@ -2335,7 +2339,7 @@ const PAGES = {
     const devices = (list) => (list || []).filter(free).map(device);
     const sensors = [
       ...troubles(hass, room),
-      ...(room.temperature ? [card('climate', { name: 'Teplota a vlhkost', icon: 'mdi:thermometer' })] : []),
+      ...(measured(room) ? [card('climate', { name: 'Teplota a vlhkost', icon: 'mdi:thermometer' })] : []),
       ...(room.opening ? [card('opening')] : []),
       ...(room.air_quality ? [card('air_quality')] : []),
       ...(room.water && free(room.water.entity) ? [{ type: 'custom:domov-device', ...room.water }] : []),
@@ -2498,7 +2502,7 @@ const HOUSE_SECTIONS = {
 
   climate: ({ rooms, base }) => [
     ...rooms.flatMap(([, room]) => (room.thermostats || []).map((entity) => ({ type: 'custom:domov-device', entity, name: `Termostat – ${room.name}` }))),
-    ...rooms.filter(([, room]) => room.temperature).map(([key]) => ({ type: 'custom:domov-room', room: key, show: 'climate', tap_action: go(`${base}/${key}`) })),
+    ...rooms.filter(([, room]) => measured(room)).map(([key]) => ({ type: 'custom:domov-room', room: key, show: 'climate', tap_action: go(`${base}/${key}`) })),
   ],
 
   lights: ({ hass, rooms }) => rooms.flatMap(([, room]) => (room.lights || []).map((light) => ({ type: 'custom:domov-device', name: shortName(hass, light.entity) || room.name, place: room.name, ...light }))),

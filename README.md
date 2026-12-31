@@ -68,7 +68,7 @@ ventilátor nebo čistička → kamera → Wi-Fi bod → vlastní `sections`. Ve
 jen když nastane.
 
 Zařízení, které na stránku nepatří (kontrolka ventilátoru, LED routeru), se skryje v HA u entity, nebo v `domov.yaml` u pokoje položkou `hide: [light.kontrolka]`.
-Co je v `sections` pokoje, se podruhé neukáže.
+Tak se vyřadí i dvířka sušičky, která by se jinak tvářila jako okno. Co je v `sections` pokoje, se podruhé neukáže.
 
 | Sekce | Co ukazuje |
 |---|---|

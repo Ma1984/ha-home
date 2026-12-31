@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
@@ -23,9 +24,13 @@ def _entries(hass: HomeAssistant, area_id: str) -> list[er.RegistryEntry]:
 
 
 @callback
-def async_opening(hass: HomeAssistant, area_id: str) -> dict[str, Any] | None:
+def async_opening(hass: HomeAssistant, area_id: str, hide: Collection[str] = ()) -> dict[str, Any] | None:
     """The only window or door of an area. More of them would be a guess."""
-    found = [entry for entry in _entries(hass, area_id) if entry.domain == "binary_sensor" and (entry.device_class or entry.original_device_class) in OPENING_CLASSES]
+    found = [
+        entry
+        for entry in _entries(hass, area_id)
+        if entry.domain == "binary_sensor" and (entry.device_class or entry.original_device_class) in OPENING_CLASSES and entry.entity_id not in hide
+    ]
     if len(found) != 1:
         return None
     door = (found[0].device_class or found[0].original_device_class) == "door"
@@ -46,7 +51,7 @@ def async_rooms(hass: HomeAssistant, settings: dict[str, Any]) -> dict[str, dict
             for name, value in (("temperature", area.temperature_entity_id), ("humidity", area.humidity_entity_id)):
                 if value:
                     room.setdefault(name, value)
-            if "opening" not in room and (opening := async_opening(hass, area.id)):
+            if "opening" not in room and (opening := async_opening(hass, area.id, spec.get("hide", ()))):
                 room["opening"] = opening
         else:
             taken |= {key, spec.get("name", key)}
