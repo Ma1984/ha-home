@@ -42,7 +42,7 @@ def missing_pages(url_path: str, views: list[dict[str, Any]], rooms: dict[str, d
     pages = [
         _page(path, title, icon, [_section("domov-house", show=show) for show in shows], **({} if path == HOME else back))
         for path, title, icon, shows in HOUSE_PAGES
-        if path not in present and (path != "odvlhcovace" or any("dehumidifier" in room for room in rooms.values()))
+        if path not in present and (path != "odvlhcovace" or any(room.get("sockets") for room in rooms.values()))
     ]
     for key, room in rooms.items():
         name, icon = room.get("name", key), room.get("icon")

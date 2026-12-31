@@ -24,14 +24,13 @@ from . import DomovConfigEntry
 from .climate_math import DAMP_STATES, Trend, comfort, dampness, day_range, hour_change, moved, trend_text
 from .const import SIGNAL_CLIMATE, SIGNAL_SENSORS, SIGNAL_UPDATED
 from .rooms import async_rooms
-from .sensor_base import DomovSensor, RoomSensor, last_moves
+from .sensor_base import DomovSensor, ItemSensor, RoomSensor, last_moves
 from .socket_timer import SocketTimer
 
 _LOGGER = logging.getLogger(__name__)
 ROOM_LIMIT = 65
 CORNER_LIMIT = 90
 TODAY = "today"
-AUTO_OFF = 60
 
 
 @dataclass
@@ -42,9 +41,8 @@ class Room:
     name: str
     temperature: str | None
     humidity: str | None
-    opening: str | None
-    socket: str | None
-    auto_off: int
+    openings: list[dict[str, Any]]
+    sockets: list[dict[str, Any]]
     limits: dict[str, float]
     steam: bool
     own: set[str]
@@ -55,25 +53,19 @@ def read_rooms(hass: HomeAssistant, settings: dict[str, Any]) -> dict[str, Room]
     """Rooms from domov.yaml. What the user calculates in another sensor is not calculated again."""
     rooms = {}
     for key, spec in async_rooms(hass, settings).items():
-        temperature, humidity, opening = spec.get("temperature"), spec.get("humidity"), spec.get("opening") or {}
+        temperature, humidity = spec.get("temperature"), spec.get("humidity")
         own = set()
         if humidity:
             own |= {"mold_risk", "humidity_trend"}
         if temperature and settings.get("comfort"):
             own.add("temperature_status")
-        if opening and "memory" not in opening:
-            own.add("opening_times")
-        dehumidifier = spec.get("dehumidifier") or {}
-        if dehumidifier and "timer" not in dehumidifier:
-            own.add("dehumidifier_end")
         rooms[key] = Room(
             key,
             spec.get("name", key),
             temperature,
             humidity,
-            opening.get("entity"),
-            dehumidifier.get("entity"),
-            dehumidifier.get("auto_off", AUTO_OFF),
+            [item for item in spec.get("openings", []) if "memory" not in item],
+            [item for item in spec.get("sockets", []) if "timer" not in item],
             {"humid_above": ROOM_LIMIT, "corner_humid_above": CORNER_LIMIT, **(settings.get("limits") or {}), **(spec.get("limits") or {})},
             spec.get("steam", False),
             {name for name in own if name not in spec},
@@ -201,8 +193,8 @@ class Climate:
 async def async_setup_entry(hass: HomeAssistant, entry: DomovConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback) -> None:
     """Create sensors of the rooms and keep them in line with domov.yaml."""
     climate = Climate(hass, entry)
-    kinds: dict[str, type[RoomSensor]] = {"mold_risk": DampSensor, "humidity_trend": TrendSensor, "temperature_status": ComfortSensor, "opening_times": OpeningSensor, "dehumidifier_end": SocketTimer}
-    present: dict[str, DomovSensor] = {}
+    kinds: dict[str, type[RoomSensor]] = {"mold_risk": DampSensor, "humidity_trend": TrendSensor, "temperature_status": ComfortSensor}
+    present: dict[str, Any] = {}
 
     @callback
     def refresh() -> None:
@@ -210,6 +202,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: DomovConfigEntry, async_
         wanted: dict[str, Callable[[], DomovSensor]] = {
             f"{room.key}_{name}": lambda room=room, name=name: kinds[name](climate, room.key, name) for room in climate.rooms.values() for name in room.own
         }
+        for room in climate.rooms.values():
+            for name, items, kind in (("times", room.openings, OpeningSensor), ("end", room.sockets, SocketTimer)):
+                for item in items:
+                    unique_id = f"{name}_{item['entity']}"
+                    if unique_id in present:
+                        # The component may have been moved to another room.
+                        present[unique_id].key = room.key
+                    wanted[unique_id] = lambda room=room, name=name, kind=kind, item=item: kind(climate, room.key, name, item["entity"])
         if climate.rooms and "temperatures_today" not in (climate.settings.get("sources") or {}):
             wanted[TODAY] = lambda: TodaySensor(climate, TODAY)
         registry = er.async_get(hass)
@@ -307,7 +307,7 @@ class ComfortSensor(RoomSensor):
             self._attr_native_value = comfort(temperature, limits)
 
 
-class OpeningSensor(RoomSensor, RestoreEntity):
+class OpeningSensor(ItemSensor, RestoreEntity):
     """When the window or door was opened and closed for the last time."""
 
     suffix = "otevreno"
@@ -320,10 +320,9 @@ class OpeningSensor(RoomSensor, RestoreEntity):
         self.times: dict[str, datetime | None] = {"otevreno": None, "zavreno": None}
         if last := await self.async_get_last_state():
             self.times = {end: dt_util.parse_datetime(str(last.attributes.get(end))) for end in self.times}
-        if not self.times["otevreno"] and self.room and self.room.opening:
-            self.times = await last_moves(self.hass, self.room.opening)
-        if self.room and self.room.opening:
-            self.async_on_remove(async_track_state_change_event(self.hass, self.room.opening, self._moved))
+        if not self.times["otevreno"]:
+            self.times = await last_moves(self.hass, self.source)
+        self.async_on_remove(async_track_state_change_event(self.hass, self.source, self._moved))
         await super().async_added_to_hass()
 
     @callback

@@ -7,6 +7,7 @@ from datetime import timedelta
 import hashlib
 import logging
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
@@ -15,7 +16,7 @@ from homeassistant.auth.permissions.const import POLICY_CONTROL
 from homeassistant.components import websocket_api
 from homeassistant.components.frontend import add_extra_js_url, remove_extra_js_url
 from homeassistant.components.http import StaticPathConfig
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.const import ATTR_ENTITY_ID, EVENT_THEMES_UPDATED, Platform
 from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ServiceValidationError, Unauthorized
@@ -28,7 +29,7 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
-from . import blueprints, pages, theme
+from . import blueprints, components, pages, theme
 from .rooms import async_rooms
 from .const import DOMAIN, ISSUE_INVALID, ISSUE_SUSPICIOUS, SETTINGS_FILE, SIGNAL_SENSORS, SIGNAL_UPDATED, STATIC_URL, TILE_FILE, WATCH_SECONDS
 from .review import async_review, async_review_users
@@ -41,7 +42,8 @@ _LOGGER = logging.getLogger(__name__)
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 FRONTEND_DIR = Path(__file__).parent / "frontend"
 PLATFORMS = [Platform.SENSOR]
-ROOM_SENSORS = ("mold_risk", "humidity_trend", "temperature_status", "opening_times", "dehumidifier_end")
+ROOM_SENSORS = ("mold_risk", "humidity_trend", "temperature_status")
+ITEM_SENSORS = (("openings", "times"), ("sockets", "end"))
 
 
 @dataclass
@@ -50,6 +52,8 @@ class DomovData:
 
     file: SettingsFile
     settings: dict[str, Any] = field(default_factory=dict)
+    # The file alone, "settings" have also the components from the user interface.
+    written: dict[str, Any] = field(default_factory=dict)
     stamp: tuple[int, int] | None = None
     suspicious: bool = False
     sockets: dict[str, SocketTimer] = field(default_factory=dict)
@@ -102,6 +106,24 @@ def _loaded_entry(hass: HomeAssistant) -> DomovConfigEntry:
     return entries[0]
 
 
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Turn rooms written in domov.yaml into components. The file stays as it is, "rooms" can be deleted from it."""
+    if entry.version == 1 and entry.minor_version < 2:
+        try:
+            settings = await hass.async_add_executor_job(SettingsFile(hass.config.config_dir).load)
+        except SettingsError as err:
+            _LOGGER.error("Rooms were not turned into components, %s is not valid: %s", SETTINGS_FILE, err)
+            return True
+        areas, registry = ar.async_get(hass), er.async_get(hass)
+        for kind, data, key in components.from_rooms(settings.get("rooms") or {}):
+            area = areas.async_get_area(data[components.AREA])
+            known = registry.async_get(data.get("entity", ""))
+            name = components.title(kind, data, area.name if area else data[components.AREA], (known.name or known.original_name) if known else None)
+            hass.config_entries.async_add_subentry(entry, ConfigSubentry(data=MappingProxyType(data), subentry_type=kind, title=name, unique_id=key))
+        hass.config_entries.async_update_entry(entry, minor_version=2)
+    return True
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: DomovConfigEntry) -> bool:
     """Load the settings, the theme and the tile."""
     entry.runtime_data = DomovData(SettingsFile(hass.config.config_dir))
@@ -110,7 +132,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: DomovConfigEntry) -> boo
     except SettingsError as err:
         # The dashboard still has to work, the issue in Repairs says what to fix.
         _LOGGER.error("%s is not valid, the last valid version is used: %s", SETTINGS_FILE, err)
-        entry.runtime_data.settings = await _last_valid(hass).async_load() or {}
+        entry.runtime_data.written = await _last_valid(hass).async_load() or {}
+        _use(entry)
         theme.async_apply(hass, entry.runtime_data.settings)
 
     try:
@@ -140,6 +163,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: DomovConfigEntry) -> boo
 
     entry.async_on_unload(hass.bus.async_listen(EVENT_THEMES_UPDATED, themes_reloaded))
 
+    async def components_changed(hass: HomeAssistant, entry: DomovConfigEntry) -> None:
+        _use(entry)
+        async_dispatcher_send(hass, SIGNAL_UPDATED)
+        await async_review_settings(hass, entry)
+        await pages.async_add_pages(hass, entry.runtime_data.settings)
+
+    entry.async_on_unload(entry.add_update_listener(components_changed))
+
     async def started(_hass: HomeAssistant) -> None:
         await async_review_settings(hass, entry)
         await pages.async_add_pages(hass, entry.runtime_data.settings)
@@ -164,6 +195,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: DomovConfigEntry) -> boo
     for event_type in (ar.EVENT_AREA_REGISTRY_UPDATED, dr.EVENT_DEVICE_REGISTRY_UPDATED, er.EVENT_ENTITY_REGISTRY_UPDATED):
         entry.async_on_unload(hass.bus.async_listen(event_type, registry_updated))
     return True
+
+
+@callback
+def _use(entry: DomovConfigEntry) -> None:
+    """Put together the file and the components."""
+    entry.runtime_data.settings = components.merge(entry.runtime_data.written, entry.subentries.values())
 
 
 def _last_valid(hass: HomeAssistant) -> Store[dict[str, Any]]:
@@ -221,7 +258,8 @@ async def async_load_settings(hass: HomeAssistant, entry: DomovConfigEntry, forc
         data.stamp = stamp
         raise
     data.stamp = await hass.async_add_executor_job(data.file.stamp)
-    data.settings = settings
+    data.written = settings
+    _use(entry)
     ir.async_delete_issue(hass, DOMAIN, ISSUE_INVALID)
     theme.async_apply(hass, settings)
     async_dispatcher_send(hass, SIGNAL_UPDATED)
@@ -230,7 +268,7 @@ async def async_load_settings(hass: HomeAssistant, entry: DomovConfigEntry, forc
         await store.async_save(settings)
     if hass.is_running:
         await async_review_settings(hass, entry)
-        await pages.async_add_pages(hass, settings)
+        await pages.async_add_pages(hass, data.settings)
 
 
 async def async_save_settings(hass: HomeAssistant, entry: DomovConfigEntry, text: str) -> None:
@@ -251,6 +289,9 @@ def with_own_sensors(hass: HomeAssistant, settings: dict[str, Any]) -> dict[str,
     for key, room in async_rooms(hass, settings).items():
         extra = {name: entity_id for name in ROOM_SENSORS if name not in room and (entity_id := own(f"{key}_{name}"))}
         rooms[key] = {**extra, **room}
+        for items, name in ITEM_SENSORS:
+            if items in room:
+                rooms[key][items] = [{**({name: entity_id} if (entity_id := own(f"{name}_{item['entity']}")) else {}), **item} for item in room[items]]
     sources = settings.get("sources") or {}
     if "temperatures_today" not in sources and (today := own("today")):
         sources = {**sources, "temperatures_today": today}

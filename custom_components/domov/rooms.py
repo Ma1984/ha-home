@@ -10,7 +10,7 @@ from homeassistant.helpers import area_registry as ar, device_registry as dr, en
 
 OPENING_CLASSES = {"window", "door", "opening"}
 PAGE_DOMAINS = {"light", "fan", "climate", "camera"}
-PAGE_ITEMS = ("temperature", "opening", "dehumidifier", "lights", "sections", "air_purifier")
+PAGE_ITEMS = ("temperature", "openings", "sockets", "lights", "sections")
 
 
 @callback
@@ -24,17 +24,13 @@ def _entries(hass: HomeAssistant, area_id: str) -> list[er.RegistryEntry]:
 
 
 @callback
-def async_opening(hass: HomeAssistant, area_id: str, hide: Collection[str] = ()) -> dict[str, Any] | None:
-    """The only window or door of an area. More of them would be a guess."""
-    found = [
-        entry
+def async_openings(hass: HomeAssistant, area_id: str, hide: Collection[str] = ()) -> list[dict[str, Any]]:
+    """Windows and doors of an area."""
+    return [
+        {"entity": entry.entity_id, **({"door": True} if (entry.device_class or entry.original_device_class) == "door" else {})}
         for entry in _entries(hass, area_id)
         if entry.domain == "binary_sensor" and (entry.device_class or entry.original_device_class) in OPENING_CLASSES and entry.entity_id not in hide
     ]
-    if len(found) != 1:
-        return None
-    door = (found[0].device_class or found[0].original_device_class) == "door"
-    return {"entity": found[0].entity_id, **({"door": True} if door else {})}
 
 
 @callback
@@ -51,8 +47,9 @@ def async_rooms(hass: HomeAssistant, settings: dict[str, Any]) -> dict[str, dict
             for name, value in (("temperature", area.temperature_entity_id), ("humidity", area.humidity_entity_id)):
                 if value:
                     room.setdefault(name, value)
-            if "opening" not in room and (opening := async_opening(hass, area.id, spec.get("hide", ()))):
-                room["opening"] = opening
+            if openings := async_openings(hass, area.id, spec.get("hide", ())):
+                written = {item["entity"] for item in room.get("openings", ())}
+                room["openings"] = [*room.get("openings", ()), *(item for item in openings if item["entity"] not in written)]
         else:
             taken |= {key, spec.get("name", key)}
         rooms[key] = room
@@ -60,8 +57,8 @@ def async_rooms(hass: HomeAssistant, settings: dict[str, Any]) -> dict[str, dict
         if area.id in taken or area.name in taken or not (area.temperature_entity_id or area.humidity_entity_id):
             continue
         room = {"area": area.id, "name": area.name, "temperature": area.temperature_entity_id, "humidity": area.humidity_entity_id}
-        if opening := async_opening(hass, area.id):
-            room["opening"] = opening
+        if openings := async_openings(hass, area.id):
+            room["openings"] = openings
         rooms[area.id] = {name: value for name, value in room.items() if value}
     return rooms
 

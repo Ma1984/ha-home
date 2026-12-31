@@ -23,7 +23,7 @@ Doplněk pro Home Assistant, který drží vzhled a nastavení domácích dashbo
 | Chci změnit | Kde |
 |---|---|
 | velikost písma, sílu barev, výšku pruhu | `tiles:` v `domov.yaml` |
-| čidlo, které jsem vyměnil | `rooms:` v `domov.yaml`, nebo oblast v HA |
+| čidlo, které jsem vyměnil, nové okno, odvlhčovač, světlo | Nastavení → Zařízení a služby → Domov |
 | od kdy se upozorňuje | `limits:` a `comfort:` v `domov.yaml` |
 | barvy a zaoblení celého dashboardu | `theme:` v `domov.yaml` |
 | kdo smí na zamčená tlačítka | `access:` v `domov.yaml` |
@@ -33,29 +33,29 @@ Doplněk pro Home Assistant, který drží vzhled a nastavení domácích dashbo
 čtvrt minuty sama, bez restartu a bez obnovení stránky. Když je v souboru chyba, platí dál poslední správná verze a chyba je vidět
 v Nastavení → Systém → Opravy, i po restartu. Při ukládání z HA zůstane předchozí verze v `domov.yaml.bak`.
 
-## Pokoje
+## Místnosti a komponenty
 
-Pokoj je **oblast v HA**. Kartě `Domov – Pokoj` stačí vybrat oblast a vezme si její název, ikonu, senzor teploty a vlhkosti (vybírají se v HA u oblasti),
-okno a světla. Do `domov.yaml` patří jen to, co oblast neumí. Položka `area` doplní zbytek z oblasti:
+Místnost je **oblast v HA**. Co v ní je, pozná doplněk většinou sám: teploměr a vlhkoměr, okna, světla, ventilátory, termostat, kameru, Wi-Fi bod i slabé baterie.
+Zbytek se přidá v **Nastavení → Zařízení a služby → Domov → Přidat**. Vyberete místnost a zařízení, dlaždice, výpočty i časovač se udělají samy:
 
-```yaml
-rooms:
-  loznice:
-    area: loznice
-    page: /dashboard-domov/loznice     # kam vede klepnutí; s nastaveným `dashboard` není potřeba
-    dehumidifier:
-      entity: switch.loznice_odvlhcovac
-      auto_off: 60                     # za kolik minut po zapnutí se sám vypne
-    limits: { cold_below: 17, humid_above: 60 }
-```
+| Komponenta | Co přidá |
+|---|---|
+| Teplota, vlhkost a vzduch | dlaždici, stránku s grafy a upozornění, kdy vyvětrat; znečištění je senzor VOC, prachu nebo CO₂ |
+| Okno nebo dveře | jestli je otevřeno a kdy to bylo naposledy; může jich být víc |
+| Odvlhčovač nebo sušák | zásuvku, která se sama vypne, bez pomocníka a automatizace |
+| Světlo | zásuvku, která svítí (stromeček), nebo jiný název a ikonu světla |
+| Spotřebič | sušičku, pračku nebo myčku se stavem a koncem programu |
+| Jiná dlaždice, Vlastní karta | cokoli dalšího na stránku místnosti |
+| Místnost | jiný název a ikonu, a co na stránce neukazovat |
 
-Bez `area` platí jen to, co je u pokoje napsané: `name` (povinné), `icon`, `temperature`, `humidity`, `opening`, `dehumidifier`, `lights`, `air_quality`…
+Komponentu jde kdykoli upravit nebo smazat na stejném místě, bez restartu. Pokoje zapsané dřív v `domov.yaml` se na komponenty převedou samy při prvním startu
+nové verze, `rooms:` pak jde ze souboru smazat. Zápis v souboru dál funguje a komponenta má před ním přednost.
 
 ### Odvlhčovač nebo sušák v zásuvce
 
-Zásuvka zapsaná jako `dehumidifier` se po zapnutí (z dlaždice, tlačítkem i z automatizace) sama vypne za `auto_off` minut, jinak za hodinu. Kdy to bude, říká senzor
+Zásuvka přidaná jako komponenta se po zapnutí (z dlaždice, tlačítkem i z automatizace) sama vypne za nastavený počet minut, jinak za hodinu. Kdy to bude, říká senzor
 `sensor.domov_<pokoj>_odvlhcovac_do`. Odpočet přežije restart HA, a když zásuvka zrovna neodpovídá, doplněk ji zkouší vypnout každou minutu. Jinou dobu nastaví akce
-`domov.turn_on_for` (`entity_id`, `minutes`). Kdo chce vlastního pomocníka, napíše `timer: timer.…` a doplněk do zásuvky nezasahuje.
+`domov.turn_on_for` (`entity_id`, `minutes`).
 
 ### Automatické stránky
 
@@ -97,7 +97,7 @@ Dokud je sekce automatická, mění se sama podle oblasti a `domov.yaml`. Po př
 
 ### Klima pokojů
 
-Pro každý pokoj z `domov.yaml` a každou oblast, která má v HA vybraný teploměr nebo vlhkoměr, vytvoří doplněk senzory. Dlaždice si je berou samy, nic se nikam nezapisuje.
+Pro každou místnost s komponentou a každou oblast, která má v HA vybraný teploměr nebo vlhkoměr, vytvoří doplněk senzory. Dlaždice si je berou samy, nic se nikam nezapisuje.
 
 | Senzor | Co říká |
 |---|---|
@@ -117,15 +117,22 @@ comfort:                   # °C: moc chladno pod, chladno pod, teplo nad, moc t
 sources:
   weather: weather.domov                        # venkovní teplota a vlhkost
   heating_season: input_boolean.topna_sezona    # bez něj platí pořád heating
-rooms:
-  koupelna:
-    area: koupelna
-    steam: true                    # sprcha a vaření: počítá se nejnižší vlhkost za poslední hodinu
-    limits: { humid_above: 100 }   # hranice jde změnit pro jeden pokoj, tady rozhoduje jen roh
 ```
+
+Hranici vlhkosti jde změnit i pro jednu místnost, v komponentě Teplota, vlhkost a vzduch. Kde se vaří nebo sprchuje, zapněte tam i počítání nejnižší vlhkosti za hodinu.
 
 Vlhkost v rohu je odhad: roh obvodové zdi má teplotu venku + 70 % rozdílu dovnitř. „Vyvětrej“ se píše, jen když je venku aspoň o 1 g/m³ vody méně než
 v pokoji, jinak „zapni odvlhčovač“. Bez `weather` rozhoduje jen vlhkost v pokoji. Vzorce jsou v `custom_components/domov/climate_math.py`.
+
+**Kvalita vzduchu** má pět stupňů, upozorňuje se od třetího (`limits: { pollution_level: 3 }`):
+
+| Senzor | 1 do | 2 do | 3 do | 4 do |
+|---|---|---|---|---|
+| VOC (ppb) | 65 | 220 | 660 | 2200 |
+| VOC (µg/m³) | 300 | 1000 | 3000 | 10000 |
+| prach PM2.5 a PM1 (µg/m³) | 10 | 20 | 25 | 50 |
+| prach PM10 (µg/m³) | 20 | 40 | 50 | 100 |
+| CO₂ (ppm) | 800 | 1000 | 1400 | 2000 |
 
 ### Senzory navíc
 

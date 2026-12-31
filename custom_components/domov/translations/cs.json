@@ -63,5 +63,396 @@
         }
       }
     }
+  },
+  "config_subentries": {
+    "room": {
+      "entry_type": "Místnost",
+      "initiate_flow": {
+        "user": "Přidat místnost",
+        "reconfigure": "Upravit místnost"
+      },
+      "step": {
+        "user": {
+          "title": "Místnost",
+          "description": "Název, ikona a co na stránce místnosti neukazovat. Není povinná, stačí přidat kteroukoli jinou komponentu.",
+          "data": {
+            "area": "Místnost",
+            "name": "Název",
+            "icon": "Ikona",
+            "hide": "Neukazovat"
+          },
+          "data_description": {
+            "area": "Oblast v Home Assistantu.",
+            "hide": "Zařízení z oblasti, která na stránku místnosti nepatří."
+          }
+        },
+        "reconfigure": {
+          "title": "Místnost",
+          "description": "Název, ikona a co na stránce místnosti neukazovat. Není povinná, stačí přidat kteroukoli jinou komponentu.",
+          "data": {
+            "area": "Místnost",
+            "name": "Název",
+            "icon": "Ikona",
+            "hide": "Neukazovat"
+          },
+          "data_description": {
+            "area": "Oblast v Home Assistantu.",
+            "hide": "Zařízení z oblasti, která na stránku místnosti nepatří."
+          }
+        }
+      },
+      "error": {
+        "already_used": "Tohle už jiná komponenta má. Upravte ji, nebo ji smažte."
+      },
+      "abort": {
+        "reconfigure_successful": "Uloženo."
+      }
+    },
+    "climate": {
+      "entry_type": "Teplota, vlhkost a vzduch",
+      "initiate_flow": {
+        "user": "Přidat teplotu, vlhkost a vzduch",
+        "reconfigure": "Upravit teplotu, vlhkost a vzduch"
+      },
+      "step": {
+        "user": {
+          "title": "Teplota, vlhkost a vzduch",
+          "description": "Dlaždice s teplotou, vlhkostí a kvalitou vzduchu, stránka s grafy a upozornění, kdy vyvětrat.",
+          "data": {
+            "area": "Místnost",
+            "temperature": "Teplota",
+            "humidity": "Vlhkost",
+            "pollution": "Znečištění vzduchu",
+            "steam": "Vaří se tu nebo sprchuje",
+            "humid_above": "Vlhko od",
+            "corner_humid_above": "Riziko plísně od"
+          },
+          "data_description": {
+            "area": "Oblast v Home Assistantu.",
+            "pollution": "Senzor VOC, prachu PM2.5 nebo CO₂. Co měří, se pozná samo.",
+            "steam": "Počítá se nejnižší vlhkost za hodinu, aby pára nehlásila vlhko.",
+            "humid_above": "Prázdné = společná hranice.",
+            "corner_humid_above": "Odhad vlhkosti v nejchladnějším rohu. Prázdné = společná hranice."
+          }
+        },
+        "reconfigure": {
+          "title": "Teplota, vlhkost a vzduch",
+          "description": "Dlaždice s teplotou, vlhkostí a kvalitou vzduchu, stránka s grafy a upozornění, kdy vyvětrat.",
+          "data": {
+            "area": "Místnost",
+            "temperature": "Teplota",
+            "humidity": "Vlhkost",
+            "pollution": "Znečištění vzduchu",
+            "steam": "Vaří se tu nebo sprchuje",
+            "humid_above": "Vlhko od",
+            "corner_humid_above": "Riziko plísně od"
+          },
+          "data_description": {
+            "area": "Oblast v Home Assistantu.",
+            "pollution": "Senzor VOC, prachu PM2.5 nebo CO₂. Co měří, se pozná samo.",
+            "steam": "Počítá se nejnižší vlhkost za hodinu, aby pára nehlásila vlhko.",
+            "humid_above": "Prázdné = společná hranice.",
+            "corner_humid_above": "Odhad vlhkosti v nejchladnějším rohu. Prázdné = společná hranice."
+          }
+        }
+      },
+      "error": {
+        "already_used": "Tohle už jiná komponenta má. Upravte ji, nebo ji smažte.",
+        "same_sensor": "Teplota a vlhkost mají stejný senzor."
+      },
+      "abort": {
+        "reconfigure_successful": "Uloženo."
+      }
+    },
+    "opening": {
+      "entry_type": "Okno nebo dveře",
+      "initiate_flow": {
+        "user": "Přidat okno nebo dveře",
+        "reconfigure": "Upravit okno nebo dveře"
+      },
+      "step": {
+        "user": {
+          "title": "Okno nebo dveře",
+          "description": "Dlaždice řekne, jestli je otevřeno a jak dlouho bylo naposledy.",
+          "data": {
+            "area": "Místnost",
+            "entity": "Zařízení",
+            "door": "Jsou to dveře",
+            "name": "Název",
+            "warning": "Text při otevření"
+          },
+          "data_description": {
+            "area": "Oblast v Home Assistantu.",
+            "warning": "Prázdné = Okno otevřené nebo Dveře otevřené."
+          }
+        },
+        "reconfigure": {
+          "title": "Okno nebo dveře",
+          "description": "Dlaždice řekne, jestli je otevřeno a jak dlouho bylo naposledy.",
+          "data": {
+            "area": "Místnost",
+            "entity": "Zařízení",
+            "door": "Jsou to dveře",
+            "name": "Název",
+            "warning": "Text při otevření"
+          },
+          "data_description": {
+            "area": "Oblast v Home Assistantu.",
+            "warning": "Prázdné = Okno otevřené nebo Dveře otevřené."
+          }
+        }
+      },
+      "error": {
+        "already_used": "Tohle už jiná komponenta má. Upravte ji, nebo ji smažte."
+      },
+      "abort": {
+        "reconfigure_successful": "Uloženo."
+      }
+    },
+    "socket": {
+      "entry_type": "Odvlhčovač nebo sušák",
+      "initiate_flow": {
+        "user": "Přidat odvlhčovač nebo sušák",
+        "reconfigure": "Upravit odvlhčovač nebo sušák"
+      },
+      "step": {
+        "user": {
+          "title": "Odvlhčovač nebo sušák",
+          "description": "Zásuvka, která se sama vypne. Pomocník ani automatizace nejsou potřeba.",
+          "data": {
+            "area": "Místnost",
+            "entity": "Zařízení",
+            "name": "Název",
+            "auto_off": "Samo se vypne za",
+            "minutes": "Tlačítka s minutami",
+            "empty_water": "Má nádobu na vodu",
+            "power": "Příkon",
+            "connected": "Spotřebič je připojený"
+          },
+          "data_description": {
+            "area": "Oblast v Home Assistantu.",
+            "auto_off": "Po každém zapnutí, i tlačítkem na zásuvce.",
+            "empty_water": "Když nebere proud, dlaždice napíše Vylij vodu.",
+            "power": "Podle něj se pozná, že neběží.",
+            "connected": "Některé zásuvky to umí poznat."
+          }
+        },
+        "reconfigure": {
+          "title": "Odvlhčovač nebo sušák",
+          "description": "Zásuvka, která se sama vypne. Pomocník ani automatizace nejsou potřeba.",
+          "data": {
+            "area": "Místnost",
+            "entity": "Zařízení",
+            "name": "Název",
+            "auto_off": "Samo se vypne za",
+            "minutes": "Tlačítka s minutami",
+            "empty_water": "Má nádobu na vodu",
+            "power": "Příkon",
+            "connected": "Spotřebič je připojený"
+          },
+          "data_description": {
+            "area": "Oblast v Home Assistantu.",
+            "auto_off": "Po každém zapnutí, i tlačítkem na zásuvce.",
+            "empty_water": "Když nebere proud, dlaždice napíše Vylij vodu.",
+            "power": "Podle něj se pozná, že neběží.",
+            "connected": "Některé zásuvky to umí poznat."
+          }
+        }
+      },
+      "error": {
+        "already_used": "Tohle už jiná komponenta má. Upravte ji, nebo ji smažte.",
+        "not_minutes": "Čekám celá čísla 1 až 1440."
+      },
+      "abort": {
+        "reconfigure_successful": "Uloženo."
+      }
+    },
+    "light": {
+      "entry_type": "Světlo",
+      "initiate_flow": {
+        "user": "Přidat světlo",
+        "reconfigure": "Upravit světlo"
+      },
+      "step": {
+        "user": {
+          "title": "Světlo",
+          "description": "Světla z oblasti se ukážou sama. Tady přidáte zásuvku, která svítí, nebo světlu změníte název a ikonu.",
+          "data": {
+            "area": "Místnost",
+            "entity": "Zařízení",
+            "name": "Název",
+            "icon": "Ikona",
+            "place": "Kde to je",
+            "shown_when": "Ukázat, jen když je zapnuto"
+          },
+          "data_description": {
+            "area": "Oblast v Home Assistantu.",
+            "place": "Prázdné = název místnosti.",
+            "shown_when": "Třeba Vánoční režim."
+          }
+        },
+        "reconfigure": {
+          "title": "Světlo",
+          "description": "Světla z oblasti se ukážou sama. Tady přidáte zásuvku, která svítí, nebo světlu změníte název a ikonu.",
+          "data": {
+            "area": "Místnost",
+            "entity": "Zařízení",
+            "name": "Název",
+            "icon": "Ikona",
+            "place": "Kde to je",
+            "shown_when": "Ukázat, jen když je zapnuto"
+          },
+          "data_description": {
+            "area": "Oblast v Home Assistantu.",
+            "place": "Prázdné = název místnosti.",
+            "shown_when": "Třeba Vánoční režim."
+          }
+        }
+      },
+      "error": {
+        "already_used": "Tohle už jiná komponenta má. Upravte ji, nebo ji smažte."
+      },
+      "abort": {
+        "reconfigure_successful": "Uloženo."
+      }
+    },
+    "appliance": {
+      "entry_type": "Spotřebič",
+      "initiate_flow": {
+        "user": "Přidat spotřebič",
+        "reconfigure": "Upravit spotřebič"
+      },
+      "step": {
+        "user": {
+          "title": "Spotřebič",
+          "description": "Sušička, pračka nebo myčka se stavem, fází a koncem programu.",
+          "data": {
+            "area": "Místnost",
+            "entity": "Zařízení",
+            "name": "Název",
+            "phase": "Fáze programu",
+            "end": "Konec programu",
+            "program": "Program",
+            "last": "Kdy naposledy skončil",
+            "shown_when": "Ukázat, jen když je zapnuto"
+          },
+          "data_description": {
+            "area": "Oblast v Home Assistantu.",
+            "shown_when": "Třeba Vánoční režim."
+          }
+        },
+        "reconfigure": {
+          "title": "Spotřebič",
+          "description": "Sušička, pračka nebo myčka se stavem, fází a koncem programu.",
+          "data": {
+            "area": "Místnost",
+            "entity": "Zařízení",
+            "name": "Název",
+            "phase": "Fáze programu",
+            "end": "Konec programu",
+            "program": "Program",
+            "last": "Kdy naposledy skončil",
+            "shown_when": "Ukázat, jen když je zapnuto"
+          },
+          "data_description": {
+            "area": "Oblast v Home Assistantu.",
+            "shown_when": "Třeba Vánoční režim."
+          }
+        }
+      },
+      "error": {
+        "already_used": "Tohle už jiná komponenta má. Upravte ji, nebo ji smažte."
+      },
+      "abort": {
+        "reconfigure_successful": "Uloženo."
+      }
+    },
+    "tile": {
+      "entry_type": "Jiná dlaždice",
+      "initiate_flow": {
+        "user": "Přidat jinou dlaždici",
+        "reconfigure": "Upravit jinou dlaždici"
+      },
+      "step": {
+        "user": {
+          "title": "Jiná dlaždice",
+          "description": "Cokoli dalšího z Home Assistantu na stránku místnosti.",
+          "data": {
+            "area": "Místnost",
+            "entity": "Zařízení",
+            "name": "Název",
+            "icon": "Ikona",
+            "shown_when": "Ukázat, jen když je zapnuto"
+          },
+          "data_description": {
+            "area": "Oblast v Home Assistantu.",
+            "shown_when": "Třeba Vánoční režim."
+          }
+        },
+        "reconfigure": {
+          "title": "Jiná dlaždice",
+          "description": "Cokoli dalšího z Home Assistantu na stránku místnosti.",
+          "data": {
+            "area": "Místnost",
+            "entity": "Zařízení",
+            "name": "Název",
+            "icon": "Ikona",
+            "shown_when": "Ukázat, jen když je zapnuto"
+          },
+          "data_description": {
+            "area": "Oblast v Home Assistantu.",
+            "shown_when": "Třeba Vánoční režim."
+          }
+        }
+      },
+      "error": {
+        "already_used": "Tohle už jiná komponenta má. Upravte ji, nebo ji smažte."
+      },
+      "abort": {
+        "reconfigure_successful": "Uloženo."
+      }
+    },
+    "card": {
+      "entry_type": "Vlastní karta",
+      "initiate_flow": {
+        "user": "Přidat vlastní kartu",
+        "reconfigure": "Upravit vlastní kartu"
+      },
+      "step": {
+        "user": {
+          "title": "Vlastní karta",
+          "description": "Jakákoli karta, i z Marketplace.",
+          "data": {
+            "area": "Místnost",
+            "title": "Nadpis",
+            "card": "Karta"
+          },
+          "data_description": {
+            "area": "Oblast v Home Assistantu.",
+            "card": "Zápis karty z Home Assistantu, stejný jako v editoru dashboardu."
+          }
+        },
+        "reconfigure": {
+          "title": "Vlastní karta",
+          "description": "Jakákoli karta, i z Marketplace.",
+          "data": {
+            "area": "Místnost",
+            "title": "Nadpis",
+            "card": "Karta"
+          },
+          "data_description": {
+            "area": "Oblast v Home Assistantu.",
+            "card": "Zápis karty z Home Assistantu, stejný jako v editoru dashboardu."
+          }
+        }
+      },
+      "error": {
+        "already_used": "Tohle už jiná komponenta má. Upravte ji, nebo ji smažte.",
+        "not_a_card": "Karta musí mít „type“."
+      },
+      "abort": {
+        "reconfigure_successful": "Uloženo."
+      }
+    }
   }
 }

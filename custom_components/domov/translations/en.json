@@ -63,5 +63,396 @@
         }
       }
     }
+  },
+  "config_subentries": {
+    "room": {
+      "entry_type": "Room",
+      "initiate_flow": {
+        "user": "Add room",
+        "reconfigure": "Change room"
+      },
+      "step": {
+        "user": {
+          "title": "Room",
+          "description": "Name, icon and what not to show on the page of the room. Optional, any other component is enough.",
+          "data": {
+            "area": "Room",
+            "name": "Name",
+            "icon": "Icon",
+            "hide": "Do not show"
+          },
+          "data_description": {
+            "area": "An area in Home Assistant.",
+            "hide": "Devices of the area that do not belong on the page of the room."
+          }
+        },
+        "reconfigure": {
+          "title": "Room",
+          "description": "Name, icon and what not to show on the page of the room. Optional, any other component is enough.",
+          "data": {
+            "area": "Room",
+            "name": "Name",
+            "icon": "Icon",
+            "hide": "Do not show"
+          },
+          "data_description": {
+            "area": "An area in Home Assistant.",
+            "hide": "Devices of the area that do not belong on the page of the room."
+          }
+        }
+      },
+      "error": {
+        "already_used": "Another component already has this. Change or delete it."
+      },
+      "abort": {
+        "reconfigure_successful": "Saved."
+      }
+    },
+    "climate": {
+      "entry_type": "Temperature, humidity and air",
+      "initiate_flow": {
+        "user": "Add temperature, humidity and air",
+        "reconfigure": "Change temperature, humidity and air"
+      },
+      "step": {
+        "user": {
+          "title": "Temperature, humidity and air",
+          "description": "A tile with temperature, humidity and air quality, a page with graphs and a hint when to air the room.",
+          "data": {
+            "area": "Room",
+            "temperature": "Temperature",
+            "humidity": "Humidity",
+            "pollution": "Air pollution",
+            "steam": "Cooking or shower",
+            "humid_above": "Too humid from",
+            "corner_humid_above": "Risk of mould from"
+          },
+          "data_description": {
+            "area": "An area in Home Assistant.",
+            "pollution": "A sensor of VOC, PM2.5 dust or CO₂. What it measures is recognised.",
+            "steam": "The lowest humidity of an hour counts, so that steam is not reported.",
+            "humid_above": "Empty = the common limit.",
+            "corner_humid_above": "Estimated humidity in the coldest corner. Empty = the common limit."
+          }
+        },
+        "reconfigure": {
+          "title": "Temperature, humidity and air",
+          "description": "A tile with temperature, humidity and air quality, a page with graphs and a hint when to air the room.",
+          "data": {
+            "area": "Room",
+            "temperature": "Temperature",
+            "humidity": "Humidity",
+            "pollution": "Air pollution",
+            "steam": "Cooking or shower",
+            "humid_above": "Too humid from",
+            "corner_humid_above": "Risk of mould from"
+          },
+          "data_description": {
+            "area": "An area in Home Assistant.",
+            "pollution": "A sensor of VOC, PM2.5 dust or CO₂. What it measures is recognised.",
+            "steam": "The lowest humidity of an hour counts, so that steam is not reported.",
+            "humid_above": "Empty = the common limit.",
+            "corner_humid_above": "Estimated humidity in the coldest corner. Empty = the common limit."
+          }
+        }
+      },
+      "error": {
+        "already_used": "Another component already has this. Change or delete it.",
+        "same_sensor": "Temperature and humidity use the same sensor."
+      },
+      "abort": {
+        "reconfigure_successful": "Saved."
+      }
+    },
+    "opening": {
+      "entry_type": "Window or door",
+      "initiate_flow": {
+        "user": "Add window or door",
+        "reconfigure": "Change window or door"
+      },
+      "step": {
+        "user": {
+          "title": "Window or door",
+          "description": "The tile says whether it is open and for how long it was last time.",
+          "data": {
+            "area": "Room",
+            "entity": "Device",
+            "door": "It is a door",
+            "name": "Name",
+            "warning": "Text when open"
+          },
+          "data_description": {
+            "area": "An area in Home Assistant.",
+            "warning": "Empty = Window open or Door open."
+          }
+        },
+        "reconfigure": {
+          "title": "Window or door",
+          "description": "The tile says whether it is open and for how long it was last time.",
+          "data": {
+            "area": "Room",
+            "entity": "Device",
+            "door": "It is a door",
+            "name": "Name",
+            "warning": "Text when open"
+          },
+          "data_description": {
+            "area": "An area in Home Assistant.",
+            "warning": "Empty = Window open or Door open."
+          }
+        }
+      },
+      "error": {
+        "already_used": "Another component already has this. Change or delete it."
+      },
+      "abort": {
+        "reconfigure_successful": "Saved."
+      }
+    },
+    "socket": {
+      "entry_type": "Dehumidifier or dryer in a socket",
+      "initiate_flow": {
+        "user": "Add dehumidifier or dryer",
+        "reconfigure": "Change dehumidifier or dryer"
+      },
+      "step": {
+        "user": {
+          "title": "Dehumidifier or dryer in a socket",
+          "description": "A socket that turns itself off. No helper or automation is needed.",
+          "data": {
+            "area": "Room",
+            "entity": "Device",
+            "name": "Name",
+            "auto_off": "Turns off after",
+            "minutes": "Buttons with minutes",
+            "empty_water": "Has a water tank",
+            "power": "Power",
+            "connected": "Appliance is connected"
+          },
+          "data_description": {
+            "area": "An area in Home Assistant.",
+            "auto_off": "After every turning on, also by the button on the socket.",
+            "empty_water": "When it draws no power, the tile says to empty it.",
+            "power": "Tells that it does not run.",
+            "connected": "Some sockets can tell."
+          }
+        },
+        "reconfigure": {
+          "title": "Dehumidifier or dryer in a socket",
+          "description": "A socket that turns itself off. No helper or automation is needed.",
+          "data": {
+            "area": "Room",
+            "entity": "Device",
+            "name": "Name",
+            "auto_off": "Turns off after",
+            "minutes": "Buttons with minutes",
+            "empty_water": "Has a water tank",
+            "power": "Power",
+            "connected": "Appliance is connected"
+          },
+          "data_description": {
+            "area": "An area in Home Assistant.",
+            "auto_off": "After every turning on, also by the button on the socket.",
+            "empty_water": "When it draws no power, the tile says to empty it.",
+            "power": "Tells that it does not run.",
+            "connected": "Some sockets can tell."
+          }
+        }
+      },
+      "error": {
+        "already_used": "Another component already has this. Change or delete it.",
+        "not_minutes": "Whole numbers from 1 to 1440 are expected."
+      },
+      "abort": {
+        "reconfigure_successful": "Saved."
+      }
+    },
+    "light": {
+      "entry_type": "Light",
+      "initiate_flow": {
+        "user": "Add light",
+        "reconfigure": "Change light"
+      },
+      "step": {
+        "user": {
+          "title": "Light",
+          "description": "Lights of the area are shown by themselves. Add a socket with a lamp here, or change the name and icon of a light.",
+          "data": {
+            "area": "Room",
+            "entity": "Device",
+            "name": "Name",
+            "icon": "Icon",
+            "place": "Where it is",
+            "shown_when": "Show only when this is on"
+          },
+          "data_description": {
+            "area": "An area in Home Assistant.",
+            "place": "Empty = name of the room.",
+            "shown_when": "For example a Christmas mode."
+          }
+        },
+        "reconfigure": {
+          "title": "Light",
+          "description": "Lights of the area are shown by themselves. Add a socket with a lamp here, or change the name and icon of a light.",
+          "data": {
+            "area": "Room",
+            "entity": "Device",
+            "name": "Name",
+            "icon": "Icon",
+            "place": "Where it is",
+            "shown_when": "Show only when this is on"
+          },
+          "data_description": {
+            "area": "An area in Home Assistant.",
+            "place": "Empty = name of the room.",
+            "shown_when": "For example a Christmas mode."
+          }
+        }
+      },
+      "error": {
+        "already_used": "Another component already has this. Change or delete it."
+      },
+      "abort": {
+        "reconfigure_successful": "Saved."
+      }
+    },
+    "appliance": {
+      "entry_type": "Appliance",
+      "initiate_flow": {
+        "user": "Add appliance",
+        "reconfigure": "Change appliance"
+      },
+      "step": {
+        "user": {
+          "title": "Appliance",
+          "description": "A dryer, washing machine or dishwasher with its state, phase and end of the program.",
+          "data": {
+            "area": "Room",
+            "entity": "Device",
+            "name": "Name",
+            "phase": "Phase of the program",
+            "end": "End of the program",
+            "program": "Program",
+            "last": "Last finished",
+            "shown_when": "Show only when this is on"
+          },
+          "data_description": {
+            "area": "An area in Home Assistant.",
+            "shown_when": "For example a Christmas mode."
+          }
+        },
+        "reconfigure": {
+          "title": "Appliance",
+          "description": "A dryer, washing machine or dishwasher with its state, phase and end of the program.",
+          "data": {
+            "area": "Room",
+            "entity": "Device",
+            "name": "Name",
+            "phase": "Phase of the program",
+            "end": "End of the program",
+            "program": "Program",
+            "last": "Last finished",
+            "shown_when": "Show only when this is on"
+          },
+          "data_description": {
+            "area": "An area in Home Assistant.",
+            "shown_when": "For example a Christmas mode."
+          }
+        }
+      },
+      "error": {
+        "already_used": "Another component already has this. Change or delete it."
+      },
+      "abort": {
+        "reconfigure_successful": "Saved."
+      }
+    },
+    "tile": {
+      "entry_type": "Another tile",
+      "initiate_flow": {
+        "user": "Add another tile",
+        "reconfigure": "Change another tile"
+      },
+      "step": {
+        "user": {
+          "title": "Another tile",
+          "description": "Anything else from Home Assistant on the page of the room.",
+          "data": {
+            "area": "Room",
+            "entity": "Device",
+            "name": "Name",
+            "icon": "Icon",
+            "shown_when": "Show only when this is on"
+          },
+          "data_description": {
+            "area": "An area in Home Assistant.",
+            "shown_when": "For example a Christmas mode."
+          }
+        },
+        "reconfigure": {
+          "title": "Another tile",
+          "description": "Anything else from Home Assistant on the page of the room.",
+          "data": {
+            "area": "Room",
+            "entity": "Device",
+            "name": "Name",
+            "icon": "Icon",
+            "shown_when": "Show only when this is on"
+          },
+          "data_description": {
+            "area": "An area in Home Assistant.",
+            "shown_when": "For example a Christmas mode."
+          }
+        }
+      },
+      "error": {
+        "already_used": "Another component already has this. Change or delete it."
+      },
+      "abort": {
+        "reconfigure_successful": "Saved."
+      }
+    },
+    "card": {
+      "entry_type": "Own card",
+      "initiate_flow": {
+        "user": "Add own card",
+        "reconfigure": "Change own card"
+      },
+      "step": {
+        "user": {
+          "title": "Own card",
+          "description": "Any card, also from the Marketplace.",
+          "data": {
+            "area": "Room",
+            "title": "Heading",
+            "card": "Card"
+          },
+          "data_description": {
+            "area": "An area in Home Assistant.",
+            "card": "A card of Home Assistant as in the dashboard editor."
+          }
+        },
+        "reconfigure": {
+          "title": "Own card",
+          "description": "Any card, also from the Marketplace.",
+          "data": {
+            "area": "Room",
+            "title": "Heading",
+            "card": "Card"
+          },
+          "data_description": {
+            "area": "An area in Home Assistant.",
+            "card": "A card of Home Assistant as in the dashboard editor."
+          }
+        }
+      },
+      "error": {
+        "already_used": "Another component already has this. Change or delete it.",
+        "not_a_card": "A card needs a \"type\"."
+      },
+      "abort": {
+        "reconfigure_successful": "Saved."
+      }
+    }
   }
 }

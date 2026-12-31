@@ -20,10 +20,8 @@ def _entities(settings: dict[str, Any]) -> Iterator[tuple[str, str]]:
         for name, value in room.items():
             if isinstance(value, dict):
                 yield from ((f"{place} → {name} → {part}", item) for part, item in value.items() if part in ("entity", "timer", "power", "connected", "automation"))
-                if memory := value.get("memory"):
-                    yield from ((f"{place} → {name} → memory", f"input_datetime.{memory}_{end}") for end in ("otevreno", "zavreno"))
-            elif name == "lights":
-                yield from ((f"{place} → lights", light["entity"]) for light in value)
+            elif name in ("lights", "openings", "sockets"):
+                yield from ((f"{place} → {name} → {part}", item[part]) for item in value for part in ("entity", "timer", "power", "connected", "automation") if part in item)
             elif isinstance(value, str) and name not in ("name", "icon", "area", "page", "climate_page", "today"):
                 yield f"{place} → {name}", value
     yield from ((f"sources → {name}", value) for name, value in (settings.get("sources") or {}).items())
@@ -51,14 +49,13 @@ def async_review(hass: HomeAssistant, settings: dict[str, Any]) -> list[str]:
         if (area := room.get("area")) and areas.async_get_area(area) is None:
             found.append(f"rooms → {key} → area: oblast {area} v HA není")
         for name, classes in EXPECTED_CLASSES.items():
-            value = room.get(name)
-            entity_id = value.get("entity") if isinstance(value, dict) else value
-            if not entity_id:
-                continue
-            users[name, entity_id].append(room.get("name", key))
-            state = hass.states.get(entity_id)
-            if state and (device_class := state.attributes.get("device_class")) and device_class not in classes:
-                found.append(f"rooms → {key} → {name}: {entity_id} neměří {CLASS_NAMES[name]} (je to {device_class})")
+            for entity_id in [item["entity"] for item in room.get("openings", ())] if name == "opening" else [room.get(name)]:
+                if not entity_id:
+                    continue
+                users[name, entity_id].append(room.get("name", key))
+                state = hass.states.get(entity_id)
+                if state and (device_class := state.attributes.get("device_class")) and device_class not in classes:
+                    found.append(f"rooms → {key} → {name}: {entity_id} neměří {CLASS_NAMES[name]} (je to {device_class})")
     found.extend(f"rooms: {entity_id} mají jako {name} pokoje {' i '.join(rooms)}" for (name, entity_id), rooms in users.items() if len(rooms) > 1)
     return found
 

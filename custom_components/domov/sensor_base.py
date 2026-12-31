@@ -80,11 +80,24 @@ class RoomSensor(DomovSensor):
     def __init__(self, climate: Climate, key: str, kind: str) -> None:
         """Name it after the room."""
         super().__init__(climate, f"{key}_{kind}")
+        self._name(key)
+
+    def _name(self, key: str) -> None:
         self.key = key
         self.entity_id = f"sensor.domov_{key}_{self.suffix}"
-        self._attr_name = f"{climate.rooms[key].name} – {self.title}"
+        self._attr_name = f"{self.climate.rooms[key].name} – {self.title}"
 
     @property
     def room(self) -> Room | None:
         """The room, or nothing when it was just removed from the file."""
         return self.climate.rooms.get(self.key)
+
+
+class ItemSensor(RoomSensor):
+    """A sensor of one window or socket. There can be more of them in a room, so it is known by the entity it follows."""
+
+    def __init__(self, climate: Climate, key: str, kind: str, source: str) -> None:
+        """Remember the entity."""
+        DomovSensor.__init__(self, climate, f"{kind}_{source}")
+        self.source = source
+        self._name(key)

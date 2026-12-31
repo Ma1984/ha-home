@@ -21,7 +21,7 @@ await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64
 globalThis.location = { pathname: '/dashboard-test/domu' };
 const SETTINGS = {
   sources: { temperatures_today: 'sensor.today' }, access: { users: ['user1'] },
-  rooms: { bedroom: { name: 'Bedroom', temperature: 'sensor.t', humidity: 'sensor.h', temperature_status: 'sensor.status', mold_risk: 'sensor.mold', opening: { entity: 'binary_sensor.window', memory: 'bedroom' } } },
+  rooms: { bedroom: { name: 'Bedroom', temperature: 'sensor.t', humidity: 'sensor.h', temperature_status: 'sensor.status', mold_risk: 'sensor.mold', openings: [{ entity: 'binary_sensor.window', memory: 'bedroom' }] } },
 };
 function tile(config, states, user = { is_admin: true, id: 'admin' }, extra = {}) {
   const all = Object.fromEntries(Object.entries(states).map(([id, s]) => {
@@ -148,7 +148,7 @@ test('a card refuses settings of another card and explains it', () => {
   assert.throws(() => tile({ type: 'custom:domov-device', entity: 'light.a', room: 'bedroom' }, {}), /Zařízení: nastavení „room“ sem nepatří/);
   assert.throws(() => tile({ type: 'custom:domov-room', room: 'bedroom', timer: 'timer.a' }, {}), /sem nepatří/);
   assert.equal(tile({ type: 'custom:domov-room', room: 'bedroom', show: 'temperature', grid_options: {}, card_mod: {}, visibility: [] }, {}).view, 'temperature');
-  assert.match(tile({ type: 'custom:domov-room', room: 'bedroom', show: 'dehumidifier' }, {}).model.label, /doplň „dehumidifier“ v domov.yaml/);
+  assert.match(tile({ type: 'custom:domov-room', room: 'bedroom', show: 'dehumidifier' }, {}).model.label, /pokoj to nemá/);
 });
 
 test('every card offers only its own settings, and what it suggests is valid', () => {
@@ -228,7 +228,13 @@ test('a room can be an area of Home Assistant', () => {
   assert.deepEqual([of('temperature').value.replace(/<[^>]*>/g, ''), of('temperature').label], ['17,0', 'Mírně chladno']);
   assert.equal(of('humidity').label, 'Vyvětrej: vlhko');
   assert.equal(of('opening').value, 'Zavřené');
-  assert.match(of('air_quality').label, /doplň „air_quality“/);
+  assert.match(of('air_quality').label, /pokoj to nemá/);
+  extra.entities['sensor.dust'] = { entity_id: 'sensor.dust', area_id: 'hall' };
+  const dust = (value, name = 'pm25') => ({ 'sensor.dust': [value, { device_class: name, unit_of_measurement: 'x' }] });
+  assert.deepEqual([of('air_quality', dust('4')).value, of('air_quality', dust('4')).label], ['Výborná', 'Prach 4 x']);
+  assert.equal(of('air_quality', dust('900', 'carbon_dioxide')).label, 'CO₂ 900 x');
+  assert.deepEqual([of('air_quality', dust('700', 'volatile_organic_compounds_parts')).label, of('climate', { ...dust('700', 'volatile_organic_compounds_parts'), 'sensor.hall_h': '50' }).label], ['Vyvětrej: VOC 700 x', 'Vyvětrej: VOC']);
+  assert.equal(of('climate', { ...dust('30'), 'sensor.hall_h': '50' }).label, 'Prach ve vzduchu');
 });
 
 test('cards work with plain entities of any house', () => {
@@ -270,11 +276,11 @@ test('automatic sections are made from areas, a room has only what is in it', as
   const room = async (key, rooms = {}) => (await section('room').generate({ room: key }, house({ rooms, network: { pages: { Hala: '/dashboard-network/hall' } } }))).cards;
   const names = (cards) => cards.filter((card) => !card.visibility).map((card) => (card.show === 'point' ? 'wifi' : card.show || card.heading || card.entity));
   assert.deepEqual(names(await room('hall')), ['Senzory', 'climate', 'binary_sensor.leak', 'climate.hall', 'Světla', 'light.hall', 'Wi-Fi', 'wifi']);
-  assert.deepEqual(names(await room('kids')), ['Světla', 'light.kids', 'fan.purifier', 'Kamera', 'camera.kids']);
+  assert.deepEqual(names(await room('kids')), ['Senzory', 'air_quality', 'Světla', 'light.kids', 'fan.purifier', 'Kamera', 'camera.kids']);
   const [battery] = (await room('kids')).filter((card) => card.visibility);
   assert.deepEqual([battery.entity, battery.visibility[0].below], ['sensor.battery', 15]);
   const kids = { kids: { area: 'kids', name: 'Děti', hide: ['camera.kids'], sections: [{ title: 'Čistička', cards: [{ type: 'tile', entity: 'fan.purifier' }] }] } };
-  assert.deepEqual(names(await room('kids', kids)), ['Světla', 'light.kids', 'Čistička', 'fan.purifier']);
+  assert.deepEqual(names(await room('kids', kids)), ['Senzory', 'air_quality', 'Světla', 'light.kids', 'Čistička', 'fan.purifier']);
   assert.ok(!names(await room('hall', { hall: { area: 'hall', hide: ['binary_sensor.leak'] } })).includes('binary_sensor.leak'));
   const wifi = await room('hall', { hall: { area: 'hall', lights: [{ entity: 'switch.tree', name: 'Stromeček' }] } });
   assert.equal(wifi.find((card) => card.show === 'point').tap_action.navigation_path, '/dashboard-network/hall');
@@ -325,7 +331,7 @@ test('a television says its source', async () => {
 
 test('times of a window come from the sensor of Domov', () => {
   const at = (minutes) => new Date(Date.now() - minutes * 6e4).toISOString();
-  const settings = { rooms: { hall: { name: 'Hala', opening: { entity: 'binary_sensor.w' }, opening_times: 'sensor.w' } } };
+  const settings = { rooms: { hall: { name: 'Hala', openings: [{ entity: 'binary_sensor.w', times: 'sensor.w' }] } } };
   SETTINGS.rooms.hall = settings.rooms.hall;
   const model = tile({ type: 'custom:domov-room', room: 'hall', show: 'opening' }, { 'binary_sensor.w': 'off', 'sensor.w': ['x', { otevreno: at(1500), zavreno: at(1490) }] }).model;
   delete SETTINGS.rooms.hall;
@@ -355,12 +361,14 @@ test('a tile of a room finds its page on the dashboard from the settings', () =>
 });
 
 test('a socket that the integration turns off', () => {
-  SETTINGS.rooms.dry = { name: 'Dry', dehumidifier: { entity: 'switch.dry' }, dehumidifier_end: 'sensor.dry_end' };
-  const model = (state, end, minut) => tile({ type: 'custom:domov-room', room: 'dry', show: 'dehumidifier' }, { 'switch.dry': state, 'sensor.dry_end': [end, { minut, naposledy: new Date().toISOString() }] }).model;
+  SETTINGS.rooms.dry = { name: 'Dry', sockets: [{ entity: 'switch.other' }, { entity: 'switch.dry', end: 'sensor.dry_end' }] };
+  const model = (state, end, minut) => tile({ type: 'custom:domov-room', room: 'dry', show: 'dehumidifier', entity: 'switch.dry' }, { 'switch.dry': state, 'sensor.dry_end': [end, { minut, naposledy: new Date().toISOString() }] }).model;
   const on = model('on', new Date(Date.now() + 30 * 60000).toISOString(), 60);
   assert.match(on.value, /^(30:00|29:5\d)$/); assert.match(on.label, /^Běží do/); assert.ok(on.bar > 49 && on.bar < 51);
   assert.deepEqual(on.controls.map((button) => !!button.active), [true, false, true]);
   assert.deepEqual([on.controls[1].tap_action.perform_action, on.controls[1].tap_action.target.entity_id, on.controls[1].tap_action.data.minutes], ['domov.turn_on_for', 'switch.dry', 120]);
   assert.match(model('off', 'unknown', null).label, /^Naposledy dnes do/);
+  // The same tile made only from the entity.
+  assert.equal(tile({ type: 'custom:domov-device', entity: 'switch.dry' }, { 'switch.dry': 'on', 'sensor.dry_end': ['x', {}] }).view ?? 'timer_switch', 'timer_switch');
   delete SETTINGS.rooms.dry;
 });

@@ -7,7 +7,7 @@ sys.path.insert(0, str(Path(__file__).parents[1]))
 
 from custom_components.domov.pages import missing_pages  # noqa: E402
 
-ROOMS = {"bedroom": {"name": "Bedroom", "temperature": "sensor.t", "dehumidifier": {}, "icon": "mdi:bed"}, "hall": {"name": "Hall"}}
+ROOMS = {"bedroom": {"name": "Bedroom", "temperature": "sensor.t", "sockets": [{}], "icon": "mdi:bed"}, "hall": {"name": "Hall"}}
 
 
 def test_empty_dashboard_gets_everything() -> None:

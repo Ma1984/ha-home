@@ -207,7 +207,7 @@ LIMITS = {
     "corner_humid_above": number(0, 100),
     "idle_power": number(0, 5000),
     "idle_seconds": number(0, 3600),
-    "voc_level": number(1, 5, whole=True),
+    "pollution_level": number(1, 5, whole=True),
 }
 WARNING_TEXT = {"name": text, "warning": text}
 ROOM = section(
@@ -222,10 +222,7 @@ ROOM = section(
         "temperature_status": entity("sensor"),
         "humidity_trend": entity("sensor"),
         "mold_risk": entity("sensor"),
-        "air_quality": entity("sensor"),
-        "voc": entity("sensor"),
-        "dust": entity("sensor"),
-        "air_purifier": entity("fan", "switch"),
+        "pollution": entity("sensor"),
         "activity": entity("sensor", "input_text"),
         "today": text,
         "steam": yes_no,
