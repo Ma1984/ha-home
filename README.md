@@ -71,7 +71,7 @@ Zařízení, které na stránku nepatří (kontrolka ventilátoru, LED routeru),
 Tak se vyřadí i dvířka sušičky, která by se jinak tvářila jako okno. Co je v `sections` pokoje, se podruhé neukáže.
 
 Zásuvka, která má být mezi světly (stromeček, světýlka), se připíše k pokoji: `lights: [{ entity: switch.stromecek, name: Stromeček }]`. Přidá se ke světlům
-z oblasti a počítá se i do souhrnu. `wifi_page: /dashboard-sit/obyvak` řekne, co otevře Wi-Fi bod v pokoji.
+z oblasti a počítá se i do souhrnu. Co otevře Wi-Fi bod v pokoji, říká `network.pages` podle jména pokoje.
 
 | Sekce | Co ukazuje |
 |---|---|

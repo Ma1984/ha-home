@@ -267,7 +267,7 @@ const cardsOf = (view) => view.sections.map((section) => section.cards.map((card
 const section = (type) => elements[`ll-strategy-section-domov-${type}`];
 
 test('automatic sections are made from areas, a room has only what is in it', async () => {
-  const room = async (key, rooms = {}) => (await section('room').generate({ room: key }, house({ rooms }))).cards;
+  const room = async (key, rooms = {}) => (await section('room').generate({ room: key }, house({ rooms, network: { pages: { Hala: '/dashboard-network/hall' } } }))).cards;
   const names = (cards) => cards.filter((card) => !card.visibility).map((card) => (card.show === 'point' ? 'wifi' : card.show || card.heading || card.entity));
   assert.deepEqual(names(await room('hall')), ['Senzory', 'climate', 'binary_sensor.leak', 'climate.hall', 'Světla', 'light.hall', 'Wi-Fi', 'wifi']);
   assert.deepEqual(names(await room('kids')), ['Světla', 'light.kids', 'fan.purifier', 'Kamera', 'camera.kids']);
@@ -276,7 +276,7 @@ test('automatic sections are made from areas, a room has only what is in it', as
   const kids = { kids: { area: 'kids', name: 'Děti', hide: ['camera.kids'], sections: [{ title: 'Čistička', cards: [{ type: 'tile', entity: 'fan.purifier' }] }] } };
   assert.deepEqual(names(await room('kids', kids)), ['Světla', 'light.kids', 'Čistička', 'fan.purifier']);
   assert.ok(!names(await room('hall', { hall: { area: 'hall', hide: ['binary_sensor.leak'] } })).includes('binary_sensor.leak'));
-  const wifi = await room('hall', { hall: { area: 'hall', wifi_page: '/dashboard-network/hall', lights: [{ entity: 'switch.tree', name: 'Stromeček' }] } });
+  const wifi = await room('hall', { hall: { area: 'hall', lights: [{ entity: 'switch.tree', name: 'Stromeček' }] } });
   assert.equal(wifi.find((card) => card.show === 'point').tap_action.navigation_path, '/dashboard-network/hall');
   assert.deepEqual(wifi.filter((card) => /^(light|switch)/.test(card.entity)).map((card) => card.name), ['Lustr', 'Stromeček']);
   assert.equal(wifi.find((card) => card.show === 'climate').tap_action.navigation_path, '/dashboard-test/klima-hall');
