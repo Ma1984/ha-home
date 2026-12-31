@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Iterable, Sequence
+from datetime import datetime, timedelta
 from math import exp
 
 DAMP_FINE = "V pořádku"
@@ -125,3 +126,11 @@ def day_range(lows: Iterable[float], highs: Iterable[float], now: float | None, 
 def hour_change(means: Sequence[float]) -> float:
     """Change over the last hour from five-minute averages."""
     return round(means[-1] - means[-1 - STEPS_PER_HOUR], 1) if len(means) > STEPS_PER_HOUR else 0
+
+
+def moved(times: dict[str, datetime | None], opened: bool, when: datetime) -> dict[str, datetime | None]:
+    """Times of a window after it moved. Closed for less than a minute means that the sensor only twitched and the window is still open."""
+    closed = times["zavreno"]
+    if opened and times["otevreno"] and closed and timedelta(0) <= when - closed < timedelta(minutes=1):
+        return {**times, "zavreno": None}
+    return {**times, "otevreno" if opened else "zavreno": when}

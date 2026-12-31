@@ -1,5 +1,6 @@
 """The climate of rooms: the same results as the template sensors it replaced."""
 
+from datetime import datetime, timedelta
 from pathlib import Path
 import sys
 
@@ -18,6 +19,7 @@ from custom_components.domov.climate_math import (  # noqa: E402
     dampness,
     day_range,
     hour_change,
+    moved,
     trend_text,
 )
 from custom_components.domov.settings import SettingsError, check  # noqa: E402
@@ -85,6 +87,15 @@ def test_day() -> None:
     assert day_range([], [], 20, 1) == ""
     assert hour_change([21.0] * 12 + [20.0]) == -1
     assert hour_change([21.0]) == 0
+
+
+def test_window_times() -> None:
+    start = datetime(2026, 12, 31, 8)
+    opened = moved({"otevreno": None, "zavreno": None}, True, start)
+    closed = moved(opened, False, start + timedelta(minutes=5))
+    assert closed == {"otevreno": start, "zavreno": start + timedelta(minutes=5)}
+    assert moved(closed, True, start + timedelta(minutes=5, seconds=20))["otevreno"] == start  # only a twitch
+    assert moved(closed, True, start + timedelta(minutes=9))["otevreno"] == start + timedelta(minutes=9)
 
 
 def test_settings() -> None:

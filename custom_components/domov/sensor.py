@@ -23,7 +23,7 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.util import dt as dt_util
 
 from . import DomovConfigEntry
-from .climate_math import DAMP_STATES, Trend, comfort, dampness, day_range, hour_change, trend_text
+from .climate_math import DAMP_STATES, Trend, comfort, dampness, day_range, hour_change, moved, trend_text
 from .const import DOMAIN, SIGNAL_CLIMATE, SIGNAL_SENSORS, SIGNAL_UPDATED
 from .rooms import async_rooms
 
@@ -390,7 +390,7 @@ class OpeningSensor(RoomSensor, RestoreEntity):
         old, new = event.data["old_state"], event.data["new_state"]
         # Only a real move counts, not a sensor that came back after an outage.
         if old and new and {old.state, new.state} == {"on", "off"}:
-            self.times["otevreno" if new.state == "on" else "zavreno"] = new.last_changed
+            self.times = moved(self.times, new.state == "on", new.last_changed)
             self._show()
 
     @callback
