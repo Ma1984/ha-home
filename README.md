@@ -6,11 +6,12 @@
 Doplněk pro Home Assistant, který drží vzhled a nastavení domácích dashboardů na jednom místě. Obsahuje:
 
 - **8 karet** ve stejném vzhledu (pokoj, zařízení, tlačítko, přehrávač, síť…), každá má v editoru jen svoje pole,
+- **celý dashboard „Domov“** složený z oblastí v HA: přehled, klima, světla a stránka každého pokoje,
 - **sekci „Domov – Pokoj“**, která složí karty pokoje sama a jde převést na běžnou,
 - **soubor `config/domov.yaml`** s hranicemi, velikostmi a doplňujícími údaji o pokojích, společný pro všechny dlaždice,
 - **výpočet klimatu pokojů** (vlhko a riziko plísně, trend, chladno a teplo, rozsahy dne) podle hranic ze stejného souboru,
 - **motiv Domov** (světlý i tmavý), který jde upravit ve stejném souboru,
-- **blueprint** „Domov – upozornění na stav“ pro zprávy, které se liší jen parametry.
+- **blueprinty** pro automatizace: upozornění na stav, časovač zásuvky (odvlhčovač, sušák), ovladač se stmíváním a barvami.
 
 ## Instalace
 
@@ -49,6 +50,29 @@ rooms:
 ```
 
 Bez `area` platí jen to, co je u pokoje napsané: `name` (povinné), `icon`, `temperature`, `humidity`, `opening`, `dehumidifier`, `lights`, `air_quality`…
+
+### Automatický dashboard
+
+Nastavení → Dashboardy → Přidat dashboard → **Domov**. Víc není potřeba: stránky vzniknou z oblastí a nový pokoj nebo zařízení přibude samo.
+Každý pokoj má stejné pořadí a ukáže jen to, co v něm je:
+
+senzory (teplota a vlhkost, okno, čidlo vody, termostat) → světla → odvlhčovač → ventilátor nebo čistička → sekačka → kamera → vlastní `sections`
+
+Přehled je rozdělený podle pater, když je má každý pokoj. Oblast, ve které nic z toho není, se vynechá.
+
+```yaml
+strategy:
+  type: custom:domov
+  hide: [garaz]                # oblasti, které na dashboard nepatří
+  views:                       # vlastní stránky; stránka se stejnou „path“ nahradí automatickou
+    - title: Kamera
+      path: kamera
+      type: sections
+      sections: []
+```
+
+Zařízení, které na stránku nepatří (kontrolka ventilátoru, LED routeru), se skryje v HA u entity, nebo v `domov.yaml` položkou `hide: [light.kontrolka]` u pokoje.
+Co je v `sections` pokoje, se podruhé neukáže.
 
 ### Nová stránka pokoje
 
@@ -128,7 +152,7 @@ Ve výběru karet jsou pod názvem „Domov – …“. Když tam vyberete entit
 `domov-room` podle `show`: `activity` co se v pokoji děje · `climate` teplota a vlhkost · `temperature` · `humidity` · `opening` okno nebo dveře ·
 `dehumidifier` odvlhčovač s časovačem · `air_quality`.
 
-`domov-device` podle entity: světlo a zásuvka (klepnutí na ikonu přepíná) · cokoli s `timer` je zásuvka s časovačem · `binary_sensor` okno, dveře nebo
+`domov-device` podle entity: světlo a zásuvka (klepnutí na ikonu přepíná) · ventilátor nebo čistička s režimy a rychlostmi · termostat s tlačítky − a + · sekačka · cokoli s `timer` je zásuvka s časovačem · `binary_sensor` okno, dveře nebo
 únik vody · `input_boolean` režim domu · `weather` venku · sušička, pračka nebo myčka s `end`, `phase`, `program` · `show: offline` zařízení, které neodpovídá.
 
 Název a ikona se vezmou z entity, když nejsou vyplněné. `name`, `icon`, `label`, `color` a `tap_action` jde přepsat u každé karty.

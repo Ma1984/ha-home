@@ -229,6 +229,7 @@ ROOM = section(
         "activity": entity("sensor", "input_text"),
         "today": text,
         "steam": yes_no,
+        "hide": list_of(entity()),
         "opening": section({"entity": entity("binary_sensor", "input_boolean"), "memory": matching(SLUG, "není začátek názvu pomocníků, správně je třeba loznice_okno"), "door": yes_no, **WARNING_TEXT}, "entity"),
         "dehumidifier": section(
             {

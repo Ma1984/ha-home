@@ -13,7 +13,7 @@
  *   show: temperature
  */
 
-const VERSION = '0.6.1';
+const VERSION = '0.7.0';
 const BAD = ['unknown', 'unavailable', undefined, null, ''];
 const DAY = 86400000;
 const NBSP = '&nbsp;';
@@ -408,7 +408,7 @@ const go = (path) => ({ action: 'navigate', navigation_path: path });
 
 // ------------------------------------------------------------------------------------------------------------------- rooms
 
-/** What Home Assistant knows about an area: its name, icon, chosen sensors, the only window and all lights. */
+/** What Home Assistant knows about an area: its name, icon, chosen sensors, the only window and water sensor and all devices that a page of a room can show. */
 const areaRoom = (hass, id) => {
   const area = hass?.areas?.[id];
   if (!area) {
@@ -421,25 +421,44 @@ const areaRoom = (hass, id) => {
     // More of them would be a guess.
     return found.length === 1 ? found[0] : undefined;
   };
-  const opening = only('binary_sensor', 'window', 'opening');
-  const lights = ids.filter((item) => item.startsWith('light.'));
+  const all = (domain) => {
+    const found = ids.filter((item) => item.startsWith(`${domain}.`));
+    return found.length ? found : undefined;
+  };
+  const opening = only('binary_sensor', 'window', 'door', 'opening');
+  const water = only('binary_sensor', 'moisture');
   return Object.fromEntries(Object.entries({
-    name: area.name, icon: area.icon || 'mdi:home-outline', temperature: area.temperature_entity_id || only('sensor', 'temperature'), humidity: area.humidity_entity_id || only('sensor', 'humidity'),
-    opening: opening && { entity: opening }, lights: lights.length ? lights.map((entity) => ({ entity })) : undefined,
+    name: area.name, icon: area.icon || 'mdi:home-outline', floor: area.floor_id, temperature: area.temperature_entity_id || only('sensor', 'temperature'), humidity: area.humidity_entity_id || only('sensor', 'humidity'),
+    opening: opening && { entity: opening, ...(hass.states[opening].attributes.device_class === 'door' ? { door: true } : {}) }, water: water && { entity: water }, lights: all('light')?.map((entity) => ({ entity })),
+    fans: all('fan'), thermostats: all('climate'), mowers: all('lawn_mower'), cameras: all('camera'), players: all('media_player'),
   }).filter(([, value]) => value));
 };
+
+/** Entities of an area by what they are; "hide" of a room leaves some of them out. */
+const DEVICE_LISTS = ['fans', 'thermostats', 'mowers', 'cameras', 'players'];
 
 /** A room from domov.yaml applies as it is written there, "area" fills in what is missing. Other rooms are areas. */
 const findRoom = (hass, key) => {
   const own = store.data.rooms[key];
   const found = areaRoom(hass, own ? own.area : key);
-  return own ? { ...found, ...own } : found;
+  const room = own ? { ...found, ...own } : found;
+  if (!room) {
+    return room;
+  }
+  const fans = room.fans || (room.air_purifier?.startsWith('fan.') ? [room.air_purifier] : undefined);
+  if (!own?.hide) {
+    return fans ? { ...room, fans } : room;
+  }
+  const shown = (entity) => !own.hide.includes(entity);
+  const lists = Object.fromEntries(DEVICE_LISTS.map((name) => [name, (name === 'fans' ? fans : room[name])?.filter(shown)]).filter(([, list]) => list));
+  return { ...room, ...lists, ...(room.lights ? { lights: room.lights.filter((light) => shown(light.entity)) } : {}) };
 };
 
 /** Rooms to choose from: the ones in domov.yaml and then areas that are not among them. */
 const roomNames = (hass = store.hass) => {
   const own = Object.keys(store.data.rooms).map((key) => [key, findRoom(hass, key).name || key]);
-  const taken = new Set([...own.flat(), ...Object.values(store.data.rooms).map((room) => room.area)]);
+  // A room without "area" is recognised by its name. Two areas may have the same name, so with "area" the name does not matter.
+  const taken = new Set(Object.entries(store.data.rooms).flatMap(([key, room]) => (room.area ? [room.area] : [key, room.name])));
   return Object.fromEntries([...own, ...Object.entries(hass?.areas || {}).filter(([id, area]) => !taken.has(id) && !taken.has(area.name)).map(([id, area]) => [id, area.name])]);
 };
 
@@ -457,6 +476,22 @@ const CONDITION_NAMES = {
   'clear-night': 'Jasno', cloudy: 'Zataženo', exceptional: 'Výstraha', fog: 'Mlha', hail: 'Kroupy', lightning: 'Bouřka', 'lightning-rainy': 'Bouřka s deštěm', partlycloudy: 'Polojasno',
   pouring: 'Liják', rainy: 'Déšť', snowy: 'Sníh', 'snowy-rainy': 'Déšť se sněhem', sunny: 'Slunečno', windy: 'Větrno', 'windy-variant': 'Větrno',
 };
+const FAN_MODES = { auto: 'Auto', sleep: 'Noční', night: 'Noční', silent: 'Tichý', quiet: 'Tichý', turbo: 'Turbo', eco: 'Eko', manual: 'Ruční', 'natural wind': 'Přírodní', 'straight wind': 'Přímý' };
+
+/** "Ložnice - Lampička" is "Lampička" on the page of the room. */
+const shortName = (hass, id) => {
+  const entry = hass?.entities?.[id];
+  const device = hass?.devices?.[entry?.device_id];
+  const full = hass?.states[id]?.attributes.friendly_name || device?.name_by_user || device?.name || '';
+  return full.split(/ [-–] /).pop().trim();
+};
+
+/** Sensors of the device that an entity belongs to. */
+const deviceSensors = (hass, id) => {
+  const device = hass?.entities?.[id]?.device_id;
+  return device ? Object.values(hass.entities).filter((entry) => entry.device_id === device && entry.entity_id.startsWith('sensor.')).map((entry) => entry.entity_id) : [];
+};
+
 /** Name and icon of an appliance with a program, when the card does not say them. */
 const APPLIANCES = [[/susi[cč]k|dryer/i, 'Sušička', 'mdi:tumble-dryer', 'Prádlo čeká'], [/pra[cč]k|wash(er|ing)/i, 'Pračka', 'mdi:washing-machine', 'Prádlo čeká'], [/my[cč]k|dish/i, 'Myčka', 'mdi:dishwasher', 'Hotová']];
 
@@ -577,7 +612,7 @@ const VIEWS = {
     const badge = room.air_quality ? { number: vocLevel, color: voc.color || 'grey' } : room.dust ? airBadge(r.state(room.dust)) : null;
     return {
       entity: room.temperature, name: room.name, icon: room.icon, plain_icon: true,
-      value: isNaN(t) ? '?' : t.toFixed(1).replace('.', ','), unit: '°C', side: `${arrow ? `<small>${arrow}</small>` : ''}${isNaN(h) ? '?' : `${Math.round(h)} %`}`,
+      value: isNaN(t) ? '?' : t.toFixed(1).replace('.', ','), unit: '°C', side: `${arrow ? `<small>${arrow}</small>` : ''}${!room.humidity ? '' : isNaN(h) ? '?' : `${Math.round(h)} %`}`,
       label: warning || (range ? `Dnes ${range} °C` : NBSP), color: warning ? 'orange' : 'grey', badge: badge?.number ? badge : null,
       tap_action: room.climate_page ? go(room.climate_page) : more(),
     };
@@ -601,12 +636,16 @@ const VIEWS = {
       return { ...base, entity: room.activity, label: BAD.includes(activity) ? '?' : escapeHtml(activity), color, tap_action: room.page ? go(room.page) : more() };
     }
     const lights = (room.lights || []).filter((light) => r.is(light.entity, 'on'));
+    const names = lights.map((light) => light.name || shortName(r.hass, light.entity));
+    const running = (list, states, word) => (list || []).filter((id) => states.includes(r.state(id))).map((id) => [`${shortName(r.hass, id) || ''} ${word}`.trim(), 'blue']);
     const going = [
+      ...(room.water && r.is(room.water.entity, 'on') ? [['ÚNIK VODY', 'red']] : []),
       ...(room.opening && r.is(room.opening.entity, 'on') ? [[room.opening.warning || (room.opening.door ? 'Dveře otevřené' : 'Okno otevřené'), 'orange']] : []),
-      ...(lights.length ? [[lights.length === 1 ? 'Svítí světlo' : `Svítí ${plural(lights.length, 'světlo', 'světla', 'světel')}`, 'amber']] : []),
+      ...(lights.length ? [[lights.length === 1 ? (names[0] ? `${names[0]} svítí` : 'Svítí světlo') : `Svítí ${plural(lights.length, 'světlo', 'světla', 'světel')}`, 'amber']] : []),
       ...(room.dehumidifier && r.is(room.dehumidifier.entity, 'on') ? [[`${room.dehumidifier.name || 'Odvlhčovač'} zapnutý`, 'blue']] : []),
+      ...running(room.fans, ['on'], 'běží'), ...running(room.mowers, ['mowing'], 'seká'), ...running(room.players, ['playing'], 'hraje'),
     ];
-    const watched = room.opening || room.lights || room.dehumidifier;
+    const watched = room.opening || room.lights || room.dehumidifier || room.water || room.fans || room.mowers || room.players;
     return { ...base, label: going.map(([text]) => escapeHtml(text)).join(' · ') || (watched ? 'Nic neběží' : ''), color: going[0]?.[1] || 'grey', tap_action: room.page ? go(room.page) : { action: 'none' } };
   },
 
@@ -717,6 +756,64 @@ const VIEWS = {
       label = `${wet ? 'Od' : 'Naposledy'} ${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear() === new Date().getFullYear() ? ` ${clock(d)}` : d.getFullYear()}`;
     }
     return { name: 'Únik vody', icon: 'mdi:water-alert', value: BAD.includes(state) ? 'Nedostupné' : wet ? 'TEČE VODA' : 'Sucho', label, color: wet ? 'red' : 'blue', big_icon: true, icon_tap_action: more() };
+  },
+
+  /** Fan or air purifier: modes and speeds as buttons, dust and filter from the sensors of the same device. */
+  fan: ({ r, c }) => {
+    const fan = r.get(c.entity);
+    const a = fan?.attributes || {};
+    const on = fan?.state === 'on';
+    const dead = !['on', 'off'].includes(fan?.state);
+    const near = deviceSensors(r.hass, c.entity);
+    const dust = near.find((id) => r.attr(id, 'device_class') === 'pm25');
+    const filter = near.find((id) => /filt(r|er)/.test(id) && r.attr(id, 'unit_of_measurement') === '%');
+    const purifier = dust || filter || /[cč]isti[cč]k|purifier/i.test(`${c.entity} ${a.friendly_name || ''}`);
+    const modes = (a.preset_modes || []).slice(0, 3);
+    // eslint-disable-next-line no-bitwise
+    const speeds = (a.supported_features & 1) ? (Math.round(100 / (a.percentage_step || 1)) === 2 ? [['Nízký', 50], ['Vysoký', 100]] : [['Nízký', 33], ['Střední', 66], ['Vysoký', 100]]) : [];
+    const manual = on && !modes.includes(a.preset_mode) && a.percentage > 0;
+    const nearest = manual ? speeds.reduce((best, speed) => (Math.abs(speed[1] - a.percentage) < Math.abs(best[1] - a.percentage) ? speed : best), speeds[0] || ['', 0]) : null;
+    const low = filter && r.num(filter) < 25;
+    const facts = [
+      ...(dust && !isNaN(r.num(dust)) ? [`<div>Prach ${number(r.num(dust))} µg/m³</div>`] : []),
+      ...(filter && !isNaN(r.num(filter)) ? [`<div style="${low ? 'color: var(--orange-color)' : ''}">Filtr ${number(r.num(filter))} %</div>`] : []),
+    ];
+    return {
+      // The corner has room either for the icon or for the numbers.
+      icon: facts.length ? null : purifier ? 'mdi:air-purifier' : 'mdi:fan', value: dead ? 'Nedostupné' : !on ? 'Vypnuto' : modes.includes(a.preset_mode) ? escapeHtml(FAN_MODES[a.preset_mode.toLowerCase()] || a.preset_mode) : nearest?.[0] || 'Zapnuto',
+      label: NBSP, corner: facts.join(''),
+      color: low ? 'orange' : on ? 'blue' : 'grey', tint: on, accent: ['orange', 'blue'],
+      buttons: dead ? [] : [
+        ...modes.map((mode) => ({ name: escapeHtml(FAN_MODES[mode.toLowerCase()] || mode), active: on && a.preset_mode === mode, tap_action: perform('fan.set_preset_mode', c.entity, { preset_mode: mode }) })),
+        ...speeds.map(([name, percentage]) => ({ name, active: nearest?.[1] === percentage, tap_action: perform('fan.set_percentage', c.entity, { percentage }) })),
+        { icon: 'mdi:power', active: on, tap_action: perform('fan.toggle', c.entity) },
+      ],
+    };
+  },
+
+  mower: ({ r, c }) => {
+    const state = r.state(c.entity);
+    const near = deviceSensors(r.hass, c.entity);
+    const battery = r.num(near.find((id) => r.attr(id, 'device_class') === 'battery'));
+    const working = ['mowing', 'returning'].includes(state);
+    return {
+      icon: 'mdi:robot-mower-outline', value: { docked: 'V doku', mowing: 'Seká', paused: 'Pozastavená', returning: 'Vrací se do doku', error: 'Porucha' }[state] || 'Nedostupná',
+      label: isNaN(battery) ? NBSP : `Baterie ${number(battery)} %`, bar: isNaN(battery) ? null : battery, color: state === 'error' ? 'red' : state === 'paused' ? 'orange' : working ? 'blue' : 'grey', tint: working, accent: ['orange', 'red', 'blue'],
+    };
+  },
+
+  /** Thermostat: what is measured, what is set and buttons to change it. The flame means that it heats right now. */
+  thermostat: ({ r, c }) => {
+    const device = r.get(c.entity);
+    const { current_temperature: now, temperature: wanted, hvac_action: action, target_temp_step: step = 0.5, min_temp: min = 5, max_temp: max = 35 } = device?.attributes || {};
+    const heating = action === 'heating';
+    const known = !BAD.includes(device?.state);
+    const move = (delta) => perform('climate.set_temperature', c.entity, { temperature: Math.min(max, Math.max(min, wanted + delta)) });
+    return {
+      icon: heating ? 'mdi:fire' : 'mdi:thermostat', value: now == null ? '?' : number(now, 1, 1), unit: now == null ? '' : '°C', color: 'grey', icon_color: heating ? 'orange' : undefined,
+      label: !known ? 'Nedostupný' : device.state === 'off' ? 'Vypnutý' : wanted == null ? NBSP : `${heating ? 'Topí na' : 'Nastaveno'} ${number(wanted, 1, 1)} °C`,
+      controls: known && wanted != null ? [{ icon: 'mdi:minus', tap_action: move(-step) }, { icon: 'mdi:plus', tap_action: move(step) }] : [],
+    };
   },
 
   /** On/off switch of a house mode, label explains what it does. */
@@ -899,7 +996,7 @@ const KINDS = {
     if (c.show !== undefined) {
       return oneOf(c.show, { offline: 'offline' });
     }
-    return c.timer ? 'timer_switch' : c.phase || c.end || c.program ? 'appliance' : { light: 'light', switch: 'light', input_boolean: 'mode', weather: 'weather', binary_sensor: 'contact' }[domain] || 'tile';
+    return c.timer ? 'timer_switch' : c.phase || c.end || c.program ? 'appliance' : { light: 'light', switch: 'light', input_boolean: 'mode', weather: 'weather', binary_sensor: 'contact', fan: 'fan', lawn_mower: 'mower', climate: 'thermostat' }[domain] || 'tile';
   },
   button: () => 'button',
   media: (c) => oneOf(c.show ?? (c.entity?.startsWith('media_player.') ? 'player' : 'volume'), { player: 'media', volume: 'volume' }),
@@ -952,7 +1049,7 @@ const trackerOf = (hass, entityId) => {
 /** Icons for entities without their own. */
 const ICONS = { light: 'mdi:lightbulb', switch: 'mdi:power-socket-eu', input_boolean: 'mdi:toggle-switch-outline', script: 'mdi:play', button: 'mdi:gesture-tap', scene: 'mdi:palette', fan: 'mdi:fan', climate: 'mdi:thermostat' };
 
-const SIZES = { room: [6, 1], mode: [12, 2], timer_switch: [12, 2], appliance: [12, 2], media: [12, 3], volume: [12, 2], levels: [12, 3], button: [12, 1], air: [12, 2], link: [12, 2], visit: [6, 'auto'], network_device: [6, 'auto'], offline: [6, 'auto'] };
+const SIZES = { room: [6, 1], fan: [12, 2], mower: [12, 2], thermostat: [12, 2], mode: [12, 2], timer_switch: [12, 2], appliance: [12, 2], media: [12, 3], volume: [12, 2], levels: [12, 3], button: [12, 1], air: [12, 2], link: [12, 2], visit: [6, 'auto'], network_device: [6, 'auto'], offline: [6, 'auto'] };
 
 const css = `
   :host { display: block; height: 100%; }
@@ -1005,6 +1102,8 @@ const css = `
   ha-card.row > ha-icon { --mdc-icon-size: 24px; display: flex; flex: none; }
   ha-card.row .sub { font-size: 12px; line-height: 16px; color: var(--primary-text-color); }
   ha-card.row.room { gap: 16px; padding-left: 16px; }
+  ha-card.row.room .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  ha-card.row.room .sub { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   ha-card.row.room .sub { letter-spacing: .4px; }
   ha-card.row.service { gap: 10px; padding: 0 var(--pad) 0 10px; }
   ha-card.row .circle { width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex: none; }
@@ -1467,14 +1566,14 @@ const CARDS = {
     },
   },
   'domov-device': {
-    kind: 'device', name: 'Zařízení', description: 'Světlo, zásuvka, okno, únik vody, režim domu nebo počasí. Pozná se podle entity.',
+    kind: 'device', name: 'Zařízení', description: 'Světlo, zásuvka, okno, únik vody, ventilátor, čistička, termostat, sekačka, režim domu nebo počasí. Pozná se podle entity.',
     fields: ['entity', 'show', 'place', 'slider', 'timer', 'power', 'connected', 'automation', 'minutes', 'empty_water', 'memory', 'door', 'type_of', 'phase', 'end', 'program', 'last', 'air_quality', 'value', 'unit', 'bar', 'tint', 'accent'],
-    form: () => [entity('entity', ['light', 'switch', 'binary_sensor', 'input_boolean', 'weather', 'sensor']), NAMING, text('place'), TAP,
+    form: () => [entity('entity', ['light', 'switch', 'binary_sensor', 'fan', 'climate', 'lawn_mower', 'input_boolean', 'weather', 'sensor']), NAMING, text('place'), TAP,
       more_settings('Zásuvka s časovačem', entity('timer', 'timer'), entity('power', 'sensor'), entity('automation', 'automation')),
       more_settings('Sušička, pračka nebo myčka', entity('phase'), entity('end'), entity('program'), entity('last'))],
     stub: (hass, all) => ({ entity: all.find((id) => id.startsWith('light.')) || all.find((id) => id.startsWith('switch.')) }),
     suggest: (hass, id) => {
-      const known = ['light', 'switch', 'weather', 'input_boolean'].includes(domainOf(id)) || (domainOf(id) === 'binary_sensor' && ['moisture', 'door', 'window', 'opening'].includes(hass.states[id]?.attributes.device_class));
+      const known = ['light', 'switch', 'weather', 'input_boolean', 'fan', 'climate', 'lawn_mower'].includes(domainOf(id)) || (domainOf(id) === 'binary_sensor' && ['moisture', 'door', 'window', 'opening'].includes(hass.states[id]?.attributes.device_class));
       return known && !roomOf(id) ? [{ config: { entity: id } }] : null;
     },
   },
@@ -2131,21 +2230,32 @@ const graph = (title, name, sensor, color, [min, max], digits) => ({
 });
 
 const PAGES = {
-  /** Sensors, lights, dehumidifier and then everything listed under "sections" of the room. */
-  room: (key, room) => {
+  /**
+   * The same order in every room: sensors, lights, dehumidifier, fans, mower, camera. What the room does not have is left out.
+   * Then everything listed under "sections" of the room; an entity that is there is not shown twice.
+   */
+  room: (key, room, hass) => {
     const card = (show, extra) => ({ type: 'custom:domov-room', room: key, show, ...extra });
+    const custom = JSON.stringify(room.sections || []);
+    const free = (entity) => !custom.includes(`"${entity}"`);
+    const device = (entity) => ({ type: 'custom:domov-device', entity, ...(shortName(hass, entity) ? { name: shortName(hass, entity) } : {}) });
+    const devices = (list) => (list || []).filter(free).map(device);
     const sensors = [
       ...(room.temperature ? [card('climate', { name: 'Teplota a vlhkost', icon: 'mdi:thermometer' })] : []),
       ...(room.opening ? [card('opening')] : []),
-      ...(room.water ? [{ type: 'custom:domov-device', ...room.water }] : []),
+      ...(room.water && free(room.water.entity) ? [{ type: 'custom:domov-device', ...room.water }] : []),
+      ...devices(room.thermostats),
     ];
-    const lights = (room.lights || []).map((light) => ({ type: 'custom:domov-device', ...light }));
+    const lights = (room.lights || []).filter((light) => free(light.entity)).map((light) => ({ ...device(light.entity), ...light }));
+    const cameras = (room.cameras || []).filter(free).map((entity) => ({ type: 'picture-entity', entity, camera_view: 'auto', show_name: false, show_state: false, grid_options: { columns: 12, rows: 'auto' } }));
     return {
       max_columns: 3,
       sections: [
         ...(sensors.length ? [[heading('Senzory'), ...sensors]] : []),
         ...(lights.length ? [[heading('Světla'), ...lights]] : []),
         ...(room.dehumidifier ? [[card('dehumidifier')]] : []),
+        ...[...devices(room.fans), ...devices(room.mowers)].map((each) => [each]),
+        ...(cameras.length ? [[heading('Kamera'), ...cameras]] : []),
       ].map((cards) => ({ type: 'grid', cards })).concat((room.sections || []).map(({ title, cards, ...rest }) => ({ type: 'grid', ...rest, cards: [...(title ? [heading(title)] : []), ...cards] }))),
     };
   },
@@ -2180,7 +2290,7 @@ class RoomPage extends HTMLElement {
     if (!room) {
       throw new Error(config.room ? `Pokoj „${config.room}“ není v domov.yaml ani v oblastech HA. Na výběr: ${Object.keys(roomNames(hass)).join(', ')}.` : 'Vyber pokoj.');
     }
-    return { type: 'sections', cards: [], ...oneOf(config.page ?? 'room', PAGES)(config.room, room) };
+    return { type: 'sections', cards: [], ...oneOf(config.page ?? 'room', PAGES)(config.room, room, hass) };
   }
 
   /** A change of domov.yaml rebuilds the open page. */
@@ -2241,6 +2351,79 @@ class SectionEditor extends HTMLElement {
   }
 }
 
+/**
+ * The whole dashboard made from the areas of Home Assistant and from domov.yaml: overview, climate, lights, dehumidifiers and two pages for every room.
+ * A new room or device appears by itself. Own pages go under "views"; one with the path of an automatic page replaces it:
+ *
+ *   strategy:
+ *     type: custom:domov
+ *     hide: [garaz]          # rooms to leave out
+ *     views: []              # own pages
+ */
+class HouseDashboard extends HTMLElement {
+  static built = new Map();
+
+  static rooms(config, hass) {
+    const hidden = [].concat(config.hide || []);
+    return Object.keys(roomNames(hass)).filter((key) => !hidden.includes(key)).map((key) => [key, findRoom(hass, key)])
+      .filter(([key, room]) => PAGES.room(key, room, hass).sections.length);
+  }
+
+  /** Home Assistant asks after every change of a state, so it is counted again only when something about the rooms could change. */
+  static fingerprint(config, hass) {
+    const inputs = [JSON.stringify(config), hass?.entities, hass?.devices, hass?.areas, hass?.floors, store.data, Object.keys(hass?.states || {}).length];
+    if (!HouseDashboard.last || inputs.some((input, i) => input !== HouseDashboard.last.inputs[i])) {
+      HouseDashboard.last = { inputs, value: JSON.stringify([HouseDashboard.rooms(config, hass), hass?.floors]) };
+    }
+    return HouseDashboard.last.value;
+  }
+
+  static async generate(config, hass) {
+    await store.ready(hass);
+    const base = config.path || `/${window.location.pathname.split('/')[1]}`;
+    const rooms = HouseDashboard.rooms(config, hass);
+    HouseDashboard.built.set(JSON.stringify(config), HouseDashboard.fingerprint(config, hass));
+    const states = Object.keys(hass.states);
+    const weather = store.data.sources.weather || states.find((id) => id.startsWith('weather.'));
+    const people = states.filter((id) => id.startsWith('person.') && hass.states[id].attributes.device_trackers?.length)
+      .map((id) => ({ entity: id, name: hass.states[id].attributes.friendly_name }));
+    const page = (title, path, icon, sections, extra) => ({ title, path, icon, theme: 'Domov', type: 'sections', max_columns: 3, sections, ...extra });
+    const grid = (title, cards) => (cards.length ? [{ type: 'grid', cards: [...(title ? [heading(title)] : []), ...cards] }] : []);
+    const measured = rooms.filter(([, room]) => room.temperature);
+    const climate = measured.map(([key]) => ({ type: 'custom:domov-room', room: key, show: 'climate', tap_action: go(`${base}/klima-${key}`) }));
+    const thermostats = rooms.flatMap(([, room]) => (room.thermostats || []).map((entity) => ({ type: 'custom:domov-device', entity, name: room.name })));
+    const outside = weather ? [{ type: 'custom:domov-device', entity: weather }] : [];
+    const floors = Object.values(hass.floors || {}).sort((a, b) => (b.level ?? 0) - (a.level ?? 0));
+    const tiles = (list) => list.map(([key]) => ({ type: 'custom:domov-room', room: key, tap_action: go(`${base}/${key}`) }));
+    // Floors make sense only when every room has one, otherwise the rest would be nowhere.
+    const byFloor = floors.length > 1 && rooms.every(([, room]) => hass.floors[room.floor]);
+    const lights = rooms.filter(([, room]) => room.lights?.length)
+      .flatMap(([, room]) => room.lights.map((light) => ({ type: 'custom:domov-device', name: shortName(hass, light.entity) || room.name, place: room.name, ...light })));
+    const dehumidifiers = rooms.filter(([, room]) => room.dehumidifier).map(([key, room]) => ({ type: 'custom:domov-room', room: key, show: 'dehumidifier', name: room.name }));
+    const pages = [
+      page('Domů', 'domu', 'mdi:home', [
+        ...grid('Souhrn', [...(people.length ? [{ type: 'custom:domov-people', people: people.slice(0, 4) }] : []), ...outside, ...thermostats]),
+        ...(byFloor ? floors.flatMap((floor) => grid(floor.name, tiles(rooms.filter(([, room]) => room.floor === floor.floor_id)))) : grid('Místnosti', tiles(rooms))),
+      ]),
+      ...(measured.length ? [page('Klima', 'klima', 'mdi:thermometer', [...grid('', thermostats), ...grid('', [...climate, ...outside])])] : []),
+      ...(lights.length ? [page('Světla', 'svetla', 'mdi:lightbulb-outline', grid('', lights))] : []),
+      ...(dehumidifiers.length ? [page('Odvlhčovače', 'odvlhcovace', 'mdi:air-humidifier-off', grid('', dehumidifiers))] : []),
+      ...rooms.map(([key, room]) => ({ ...page(room.name, key, room.icon), ...PAGES.room(key, room, hass), subview: true, back_path: `${base}/domu` })),
+      ...measured.map(([key, room]) => ({ ...page(`${room.name} – klima`, `klima-${key}`, room.icon), ...PAGES.climate(key, room), subview: true, back_path: `${base}/klima` })),
+    ];
+    const own = config.views || [];
+    const replaced = (view) => own.find((each) => each.path === view.path) || view;
+    const paths = pages.map((view) => view.path);
+    return { views: [...pages.map(replaced), ...own.filter((view) => !paths.includes(view.path))] };
+  }
+
+  /** A new device in an area or a change of domov.yaml rebuilds the open dashboard. */
+  static shouldRegenerate(config) {
+    const key = JSON.stringify(config);
+    return HouseDashboard.built.has(key) && !!store.hass && HouseDashboard.built.get(key) !== HouseDashboard.fingerprint(config, store.hass);
+  }
+}
+
 Object.entries(CARDS).forEach(([type, card]) => register(type, card));
 if (!customElements.get('ll-strategy-section-domov-room')) {
   customElements.define('domov-section-editor', SectionEditor);
@@ -2248,6 +2431,13 @@ if (!customElements.get('ll-strategy-section-domov-room')) {
   (window.customStrategies ??= []).push({
     type: 'domov-room', strategyType: 'section', name: 'Domov – Pokoj', description: 'Senzory, světla a odvlhčovač pokoje z domov.yaml nebo z oblasti v HA. Jde převést na běžnou sekci.',
     documentationURL: 'https://github.com/Ma1984/ha-home#nový-pokoj',
+  });
+}
+if (!customElements.get('ll-strategy-dashboard-domov')) {
+  customElements.define('ll-strategy-dashboard-domov', HouseDashboard);
+  (window.customStrategies ??= []).push({
+    type: 'domov', strategyType: 'dashboard', name: 'Domov', description: 'Celý dashboard z oblastí v HA: přehled, klima, světla a stránka každého pokoje. Nový pokoj nebo zařízení přibude samo.',
+    documentationURL: 'https://github.com/Ma1984/ha-home#automatický-dashboard',
   });
 }
 if (!customElements.get('ll-strategy-view-domov-room')) {

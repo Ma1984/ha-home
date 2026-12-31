@@ -240,3 +240,68 @@ test('cards work with plain entities of any house', () => {
   assert.equal(tile({ type: 'custom:domov-people', people: [{ entity: 'person.a', name: 'A' }] }, states).model.people[0].place, 'Pryč');
   assert.equal(tile({ type: 'custom:domov-device', entity: 'switch.a', timer: 'timer.a' }, states).model.name, 'Bojler');
 });
+
+const AREAS = {
+  areas: { hall: { area_id: 'hall', name: 'Hala', icon: 'mdi:door', floor_id: 'down', temperature_entity_id: 'sensor.hall_t', humidity_entity_id: 'sensor.hall_h' }, kids: { area_id: 'kids', name: 'Dětský pokoj', floor_id: 'up' },
+    empty: { area_id: 'empty', name: 'Garáž' } },
+  floors: { down: { floor_id: 'down', name: 'Přízemí', level: 0 }, up: { floor_id: 'up', name: 'Patro', level: 1 } },
+  devices: { purifier: { area_id: 'kids' } },
+  entities: Object.fromEntries([['light.hall', 'hall'], ['climate.hall', 'hall'], ['binary_sensor.leak', 'hall'], ['light.kids', 'kids'], ['camera.kids', 'kids']].map(([id, area]) => [id, { entity_id: id, area_id: area }])
+    .concat(['fan.purifier', 'sensor.pm', 'sensor.filter_life'].map((id) => [id, { entity_id: id, device_id: 'purifier' }]))),
+};
+const FAMILY = {
+  'sensor.hall_t': '20', 'sensor.hall_h': '50', 'light.hall': ['on', { friendly_name: 'Hala - Lustr' }], 'binary_sensor.leak': ['off', { device_class: 'moisture' }], 'light.kids': ['off', { friendly_name: 'Dětský pokoj - Lampa' }], 'camera.kids': 'idle',
+  'climate.hall': ['heat', { friendly_name: 'Hala - Termostat', current_temperature: 18.9, temperature: 19, hvac_action: 'heating', target_temp_step: 0.5, min_temp: 10, max_temp: 30 }],
+  'fan.purifier': ['on', { friendly_name: 'Dětský pokoj - Čistička', preset_modes: ['auto', 'sleep'], preset_mode: 'auto', percentage: null, percentage_step: 33.3, supported_features: 57 }],
+  'sensor.pm': ['4', { device_class: 'pm25' }], 'sensor.filter_life': ['20', { unit_of_measurement: '%' }], 'person.a': ['home', { friendly_name: 'Adam', device_trackers: ['device_tracker.a'] }], 'person.admin': ['unknown', { device_trackers: [] }],
+  'weather.home': ['sunny', { temperature: 5 }],
+};
+const house = (settings = {}, extra = {}) => ({
+  states: Object.fromEntries(Object.entries(FAMILY).map(([id, value]) => [id, { entity_id: id, state: [].concat(value)[0], attributes: [].concat(value)[1] || {}, last_changed: new Date().toISOString() }])),
+  ...AREAS, ...extra, connection: { subscribeMessage: (send) => { send(settings); return Promise.resolve(); } },
+});
+const cardsOf = (view) => view.sections.map((section) => section.cards.map((card) => card.show || card.heading || card.entity));
+
+test('the whole dashboard is made from areas, a page has only what the room has', async () => {
+  globalThis.location = { pathname: '/dashboard-test/domu' };
+  const strategy = elements['ll-strategy-dashboard-domov'];
+  const { views } = await strategy.generate({ type: 'custom:domov' }, house({ rooms: {} }));
+  assert.deepEqual(views.map((view) => view.path), ['domu', 'klima', 'svetla', 'hall', 'kids', 'klima-hall']);
+  const of = (path) => views.find((view) => view.path === path);
+  assert.deepEqual(cardsOf(of('hall')), [['Senzory', 'climate', 'binary_sensor.leak', 'climate.hall'], ['Světla', 'light.hall']]);
+  assert.deepEqual(cardsOf(of('kids')), [['Světla', 'light.kids'], ['fan.purifier'], ['Kamera', 'camera.kids']]);
+  assert.deepEqual(of('domu').sections.map((section) => section.cards[0].heading), ['Souhrn', 'Patro', 'Přízemí']);
+  assert.deepEqual(of('domu').sections[0].cards[1].people.map((person) => person.name), ['Adam']);
+  assert.equal(of('domu').sections[1].cards[1].tap_action.navigation_path, '/dashboard-test/kids');
+  assert.ok(views.every((view) => view.theme === 'Domov'));
+  // Every card is one that the tiles accept.
+  for (const card of views.flatMap((view) => view.sections.flatMap((section) => section.cards)).filter((each) => each.type.startsWith('custom:domov'))) {
+    const el = new elements[card.type.slice(7)]();
+    el.setConfig(card);
+    el.hass = house({ rooms: {} });
+    assert.doesNotMatch(html(el), /class="error"/);
+  }
+});
+
+test('own pages, hidden rooms and devices, a new device appears', async () => {
+  const strategy = elements['ll-strategy-dashboard-domov'];
+  const rooms = { kids: { area: 'kids', name: 'Děti', hide: ['camera.kids'], sections: [{ title: 'Čistička', cards: [{ type: 'tile', entity: 'fan.purifier' }] }] } };
+  const config = { type: 'custom:domov', hide: ['hall'], views: [{ path: 'svetla', title: 'Moje světla' }, { path: 'kamera', title: 'Kamera' }] };
+  const { views } = await strategy.generate(config, house({ rooms }));
+  assert.deepEqual(views.map((view) => view.path), ['domu', 'svetla', 'kids', 'kamera']);
+  assert.equal(views[1].title, 'Moje světla');
+  assert.deepEqual(cardsOf(views[2]), [['Světla', 'light.kids'], ['Čistička', 'fan.purifier']]);
+});
+
+test('fan, thermostat and mower', () => {
+  const states = Object.fromEntries(Object.entries(FAMILY));
+  const of = (entity, more = {}) => tile({ type: 'custom:domov-device', entity }, { ...states, ...more }, undefined, AREAS).model;
+  const purifier = of('fan.purifier');
+  assert.deepEqual([purifier.value, purifier.color, purifier.corner.replace(/<[^>]*>/g, ' ').trim()], ['Auto', 'orange', 'Prach 4 µg/m³  Filtr 20 %']);
+  assert.deepEqual(purifier.buttons.map((each) => each.name || each.icon), ['Auto', 'Noční', 'Nízký', 'Střední', 'Vysoký', 'mdi:power']);
+  assert.equal(of('fan.purifier', { 'fan.purifier': ['on', { percentage: 66, percentage_step: 33.3, supported_features: 1 }] }).value, 'Střední');
+  assert.equal(of('fan.purifier', { 'fan.purifier': 'unavailable' }).value, 'Nedostupné');
+  const thermostat = of('climate.hall');
+  assert.deepEqual([thermostat.value, thermostat.label, thermostat.icon, thermostat.controls[1].tap_action.data.temperature], ['18,9', 'Topí na 19,0 °C', 'mdi:fire', 19.5]);
+  assert.equal(tile({ type: 'custom:domov-device', entity: 'lawn_mower.a' }, { 'lawn_mower.a': 'mowing' }).model.value, 'Seká');
+});
