@@ -12,7 +12,7 @@
  *   humidity: sensor.bedroom_humidity
  */
 
-const VERSION = '1.1.0';
+const VERSION = '1.1.1';
 const BAD = ['unknown', 'unavailable', undefined, null, ''];
 const DAY = 86400000;
 const NBSP = '&nbsp;';
@@ -720,7 +720,7 @@ const VIEWS = {
     }
     const range = today(r, c.temperature, 1);
     return {
-      entity: c.temperature, name: 'Teplota a vlhkost', icon: 'mdi:thermometer', plain_icon: true,
+      entity: c.temperature, name: 'Klima', icon: 'mdi:thermometer', plain_icon: true,
       value: isNaN(t) ? '?' : t.toFixed(1).replace('.', ','), unit: '°C', side: `${moving ? `<small>${moving > 0 ? '↗' : '↘'}</small>` : ''}${!c.humidity ? '' : isNaN(h) ? '?' : `${Math.round(h)} %`}`,
       label: warning || (range ? `Dnes ${range} °C` : NBSP), color: warning ? 'orange' : 'grey', badge: dirt?.level ? { number: dirt.level, color: dirt.color } : null,
     };
@@ -1056,7 +1056,7 @@ const VIEWS = {
   link: ({ r, s, c }) => {
     const point = r.attr(c.link, 'body')?.[c.key];
     return { name: 'Připojený přes', icon: 'mdi:access-point-network', value: escapeHtml(point?.pres ?? '?'),
-      label: point ? `${escapeHtml(point.pasmo)}${point.dbm ? ` · signál ${number(point.dbm)} dBm` : ''}` : NBSP, tap_action: go(s.network.pages?.[point?.pres] || s.network.pages?.default || '#') };
+      label: [escapeHtml(point?.pasmo ?? ''), point?.dbm ? `signál ${number(point.dbm)} dBm` : ''].filter(Boolean).join(' · ') || NBSP, tap_action: go(s.network.pages?.[point?.pres] || s.network.pages?.default || '#') };
   },
 
   /** Entity that does not respond: room on top, device below. "offline_names" in domov.yaml overrides both. */
@@ -1215,7 +1215,7 @@ const trackerOf = (hass, entityId) => {
 /** Icons for entities without their own. */
 const ICONS = { light: 'mdi:lightbulb', switch: 'mdi:power-socket-eu', input_boolean: 'mdi:toggle-switch-outline', script: 'mdi:play', button: 'mdi:gesture-tap', scene: 'mdi:palette', fan: 'mdi:fan', climate: 'mdi:thermostat' };
 
-const SIZES = { room: [6, 1], house_lights: [6, 1], house_media: [6, 1], house_dehumidifiers: [6, 1], fan: [12, 2], mower: [12, 2], thermostat: [12, 2], mode: [12, 2], socket: [12, 2], tv: [12, 'auto'], appliance: [12, 2], media: [12, 3], volume: [12, 2], levels: [12, 3], fill: [6, 2], number: [6, 2], button: [12, 1], air: [12, 2], link: [12, 2], visit: [6, 'auto'], network_device: [6, 'auto'], offline: [6, 'auto'] };
+const SIZES = { room: [6, 1], house_lights: [6, 1], house_media: [6, 1], house_dehumidifiers: [6, 1], fan: [12, 2], mower: [12, 2], thermostat: [12, 2], mode: [12, 2], socket: [12, 2], tv: [12, 'auto'], appliance: [12, 2], media: [12, 3], volume: [12, 2], levels: [12, 3], fill: [6, 2], number: [6, 2], button: [12, 1], air: [12, 2], link: [12, 2], visit: [6, 'auto'], network_device: [6, 'auto'], offline: [6, 'auto'], unknown_devices: [12, 'auto'] };
 
 const css = `
   :host { display: block; height: 100%; }
@@ -1225,10 +1225,18 @@ const css = `
   ha-card:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
   .head { display: flex; align-items: center; justify-content: space-between; min-height: 24px; padding: 0 var(--pad); gap: 6px; }
   .name { font-size: var(--name-size); font-weight: 500; line-height: 20px; color: var(--primary-text-color); min-width: 0; }
+  ha-card:not(.device) > .head > .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .head ha-icon { --mdc-icon-size: var(--icon-size); width: var(--icon-size); height: var(--icon-size); flex: none; display: flex; }
   .icon-button { margin: -8px; padding: 8px; flex: none; }
   .body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: space-between; padding: 0 var(--pad); gap: 8px; }
   .value { font-size: var(--value-size); font-weight: 500; line-height: 1.2; min-width: 0; color: var(--primary-text-color); }
+  .body.two { container-type: inline-size; }
+  .body.two .value { white-space: nowrap; }
+  /* Two numbers side by side on a narrow phone. */
+  @container (max-width: 146px) {
+    .two .value { font-size: calc(var(--value-size) * .9); }
+    .two .unit, .two .side { font-size: calc(var(--unit-size) * .9); }
+  }
   .value.wrap { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .unit, .side { font-size: var(--unit-size); font-weight: 500; }
   .side { white-space: nowrap; align-self: center; line-height: 1.2; }
@@ -1530,7 +1538,7 @@ class DomovTile extends HTMLElement {
     const unit = m.unit ? `<span class="unit"> ${m.unit}</span>` : '';
     const inline = m.inline_slider ? this.slider(m.inline_slider, 'inline', 'big-slider') : '';
     const side = m.side ? `<div class="side">${m.side}</div>` : '';
-    const body = `<div class="body"><div class="value ${m.wrap ? 'wrap' : ''}">${m.value ?? ''}${unit}</div>${side}${inline}</div>`;
+    const body = `<div class="body${side ? ' two' : ''}"><div class="value ${m.wrap ? 'wrap' : ''}">${m.value ?? ''}${unit}</div>${side}${inline}</div>`;
     if (m.layout === 'offline') {
       return `${open('offline')}${head}${body}</ha-card>`;
     }
@@ -1549,7 +1557,7 @@ class DomovTile extends HTMLElement {
     const controls = m.controls.length ? `<div class="with-controls"><div class="controls">${m.controls.map((b, i) => button(b, i, 'controls')).join('')}</div></div>` : '';
     if (m.naming) {
       const options = m.naming.map(({ id, text }) => `<option value="${escapeHtml(id)}">${escapeHtml(text)}</option>`).join('');
-      return `${open('tall')}${head}${body}<div class="naming"><select aria-label="Které zařízení">${options}</select><input type="text" maxlength="40" placeholder="Jméno, třeba Elenka - iPad" aria-label="Jméno"><button type="button" data-save>Uložit</button></div>${this.strip(m, t)}</ha-card>`;
+      return `${open('tall')}${head}${body}<div class="naming"><select aria-label="Které zařízení">${options}</select><input type="text" maxlength="40" placeholder="Jméno, třeba Anna - telefon" aria-label="Jméno"><button type="button" data-save>Uložit</button></div>${this.strip(m, t)}</ha-card>`;
     }
     const round = m.round_icon ? `<div class="with-controls"><div class="round" style="background:${m.active ? 'var(--blue-color)' : mix('primary-text', 8)}">${icon(m.icon, m.active ? '#ffffff' : 'var(--secondary-text-color)')}</div></div>` : '';
     return `${open(m.tall ? 'tall' : '')}${head}${body}${controls}${round}${m.slider ? this.slider(m.slider, 'strip', 'strip-slider') : ''}${this.strip(m, t, locked)}</ha-card>`;

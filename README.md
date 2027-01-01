@@ -8,6 +8,11 @@ Doplněk pro Home Assistant: hezké dlaždice, které si na stránku dáte sami.
 
 Stránky, automatizace ani pomocníky nezakládá a nemění, ty patří do HA. Když doplněk odeberete, zmizí dlaždice, ale automatizace poběží dál. Rozsah dne, trend vlhkosti i „Vyvětrej“ si dlaždice spočítá z historie v HA.
 
+![Ukázka ve světlém režimu: úvodní stránka, ložnice a ostatní karty](https://raw.githubusercontent.com/Ma1984/ha-home/main/docs/svetly.png)
+![Ukázka v tmavém režimu: úvodní stránka, ložnice a ostatní karty](https://raw.githubusercontent.com/Ma1984/ha-home/main/docs/tmavy.png)
+
+Domácnost na obrázcích je vymyšlená.
+
 ## Instalace
 
 1. Nastavení → Marketplace → Přidat z odkazu → `Ma1984/ha-home`, kategorie Integrace.
@@ -101,6 +106,53 @@ v pokoji, jinak „Odvlhči“. Bez `weather` rozhoduje jen vlhkost v pokoji.
 
 Další nepovinné `sources`: `outdoor_air` (senzor s americkým indexem AQI) ukáže u počasí kvalitu vzduchu venku, `camera_visits` (atribut `navstevy`: seznam `id`, `od`, `do`
 z Frigate) dá kartě kamery jednotlivé návštěvy. `offline_names:` mění názvy v kartě nedostupného zařízení.
+
+### Síť
+
+Karta **Domov – Zařízení v síti** funguje s `device_tracker` z kteréhokoli routeru. Zbylé dvě potřebují šablonový senzor, protože každý router posílá něco jiného:
+
+- **Domov – Wi-Fi bod** ukazuje počet zařízení i bez něj. Jen údaj „Přes…“ bere z atributu `body`; v kartě se vybere senzor do „Senzor s propojením bodů“ a klíč, tady `patro`.
+- **Domov – Neznámá zařízení** ukazuje zařízení z atributu `bez_jmena` a jméno předá skriptu.
+
+Do `configuration.yaml`:
+
+```yaml
+template:
+  - sensor:
+      - name: Síť
+        unique_id: sit
+        state: "{{ states.device_tracker | selectattr('state', 'eq', 'home') | list | count }}"
+        attributes:
+          # Přes co je který bod připojený. "pasmo" a "dbm" jsou nepovinné, místo pevných hodnot tu můžou být senzory routeru.
+          body: "{{ {'patro': {'pres': 'Hlavní router', 'pasmo': '5 GHz', 'dbm': -58}} }}"
+          # Připojená zařízení, kterým jste v HA ještě nedali vlastní jméno.
+          bez_jmena: >-
+            {% set ns = namespace(l=[]) %}
+            {% for x in states.device_tracker if x.state == 'home' and x.attributes.mac is defined and not device_attr(x.entity_id, 'name_by_user') %}
+              {% set ns.l = ns.l + [{'tracker': x.entity_id, 'jmeno': x.name, 'mac': x.attributes.mac, 'ip': x.attributes.ip | default('')}] %}
+            {% endfor %}
+            {{ ns.l }}
+```
+
+Skript, který jméno uloží. Přejmenovat zařízení umí akce `homeassistant.update_device` z doplňku [Spook](https://github.com/frenck/spook) a smí to jen správce:
+
+```yaml
+sequence:
+  - variables:
+      tracker: >-
+        {{ (state_attr('sensor.sit', 'bez_jmena') or []) | selectattr('mac', 'search', zarizeni[-5:] ~ '$', true) | map(attribute='tracker') | first | default('') }}
+  - condition: template
+    value_template: "{{ tracker != '' }}"
+  - action: homeassistant.update_device
+    data: {device_id: "{{ device_id(tracker) }}", name_by_user: "{{ jmeno }}"}
+  - variables:
+      odpoved: {ok: true, zprava: "Uloženo: {{ jmeno }}"}
+  - stop: Hotovo
+    response_variable: odpoved
+```
+
+Karta skriptu pošle `zarizeni` (končí posledními dvěma částmi MAC adresy) a `jmeno`, a zpátky čeká `ok` a `zprava`. Nepovinný atribut `nova` je seznam názvů nově připojených zařízení;
+tlačítko „Známe“ pak skript spustí s `potvrdit: true`.
 
 ## Karty
 
