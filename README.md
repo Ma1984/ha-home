@@ -1,14 +1,12 @@
 # Domov
 
-Doplněk pro Home Assistant: hezké dlaždice, které si na stránku dáte sami. Texty jsou jen česky. Obsahuje:
+Doplněk pro Home Assistant: hezké dlaždice, které si na stránku dáte sami. Texty jsou jen česky. Obsahuje jen vzhled:
 
-- **11 karet** ve stejném vzhledu (klima, místnost, zařízení, přehrávač, síť…), každá má v editoru jen svoje pole,
+- **18 karet** ve stejném vzhledu (klima, místnost, zařízení, přehrávač, síť…), každá má v editoru jen svoje pole,
 - **motiv Domov** (světlý i tmavý),
-- **časovač zásuvky**: odvlhčovač nebo sušák se po zadané době sám vypne,
-- **soubor `config/domov.yaml`** s velikostmi, barvami a hranicemi společnými pro všechny dlaždice,
-- **blueprinty** pro automatizace: upozornění na stav, ovladač se stmíváním a barvami.
+- **soubor `config/domov.yaml`** s velikostmi, barvami a hranicemi společnými pro všechny dlaždice.
 
-Stránky sám nezakládá a nemění a nepotřebuje žádné pomocníky. Rozsah dne, trend vlhkosti i „Vyvětrej“ si dlaždice spočítá z historie v HA.
+Stránky, automatizace ani pomocníky nezakládá a nemění, ty patří do HA. Když doplněk odeberete, zmizí dlaždice, ale automatizace poběží dál. Rozsah dne, trend vlhkosti i „Vyvětrej“ si dlaždice spočítá z historie v HA.
 
 ## Instalace
 
@@ -21,7 +19,7 @@ Stránky sám nezakládá a nemění a nepotřebuje žádné pomocníky. Rozsah 
 |---|---|
 | velikost písma, sílu barev, výšku pruhu | `tiles:` v `domov.yaml` |
 | čidlo, které jsem vyměnil, novou lampu, celou stránku | v dashboardu, tužkou a „+“ |
-| po jaké době se zásuvka sama vypne | `auto_off:` v `domov.yaml` |
+| po jaké době se zásuvka sama vypne | v časovači v HA |
 | od kdy se upozorňuje | `limits:` a `comfort:` v `domov.yaml` |
 | barvy a zaoblení celého dashboardu | `theme:` v `domov.yaml` |
 | kdo smí na zamčená tlačítka | `access:` v `domov.yaml` |
@@ -43,14 +41,32 @@ a s klepnutím na novou stránku. Rychlejší je zkopírovat stránku podobné m
 
 ### Odvlhčovač nebo sušák v zásuvce
 
-```yaml
-auto_off:                       # domov.yaml: po kolika minutách se zásuvka sama vypne
-  switch.loznice_odvlhcovac: 60
-```
+Karta **Domov – Zásuvka s odpočtem** ukazuje časovač z HA a tlačítky ho spouští. Zásuvku zapíná a vypíná vaše automatizace, takže funguje i bez doplňku:
 
-Platí pro každé zapnutí, z dlaždice, tlačítkem i z automatizace. Tlačítka s jinou dobou dá na dlaždici **Domov – Zařízení** pole „Minuty“, ty fungují i pro zásuvku,
-která v souboru není. Odpočet přežije restart HA, a když zásuvka zrovna neodpovídá, doplněk ji zkouší vypnout každou minutu. V automatizaci poslouží akce
-`domov.turn_on_for` (`entity_id`, `minutes`).
+1. Nastavení → Zařízení a služby → Pomocníci → **Časovač**. Zadejte běžnou dobu, zapněte „Obnovit“ a pojmenujte ho stejně jako zásuvku: `switch.odvlhcovac` a `timer.odvlhcovac`. Jiný název se vybere v kartě.
+2. Automatizace pro všechny takové zásuvky najednou:
+
+```yaml
+triggers:
+  - {trigger: state, entity_id: [switch.odvlhcovac], to: "on", id: zapnuto}
+  - {trigger: state, entity_id: [switch.odvlhcovac], to: "off", id: vypnuto}
+  - {trigger: timer.started, target: {entity_id: [timer.odvlhcovac]}, id: odpocet}
+  - {trigger: timer.finished, target: {entity_id: [timer.odvlhcovac]}, id: konec}
+variables:
+  zasuvka: "switch.{{ trigger.entity_id.split('.')[1] }}"
+  casovac: "timer.{{ trigger.entity_id.split('.')[1] }}"
+actions:
+  - choose:
+      - conditions: [{condition: trigger, id: zapnuto}, "{{ is_state(casovac, 'idle') }}"]
+        sequence: [{action: timer.start, target: {entity_id: "{{ casovac }}"}}]
+      - conditions: [{condition: trigger, id: vypnuto}]
+        sequence: [{action: timer.cancel, target: {entity_id: "{{ casovac }}"}}]
+      - conditions: [{condition: trigger, id: odpocet}]
+        sequence: [{action: switch.turn_on, target: {entity_id: "{{ zasuvka }}"}}]
+      - conditions: [{condition: trigger, id: konec}]
+        sequence: [{action: switch.turn_off, target: {entity_id: "{{ zasuvka }}"}}]
+mode: parallel
+```
 
 ### Klima
 
@@ -92,22 +108,31 @@ Ve výběru karet jsou pod názvem „Domov – …“. Když tam vyberete entit
 
 | Karta | Co ukazuje | Hlavní nastavení |
 |---|---|---|
-| `domov-climate` | teplota, vlhkost a znečištění vzduchu | `temperature`, `humidity`, `pollution`, `opening`, `show` |
-| `domov-room` | co se v místnosti děje: otevřené okno, co svítí a běží | `name`, `icon`, `entities`, `tap_action` |
+| `domov-climate` | klima místnosti | `temperature`, `humidity`, `pollution`, `opening`, `show` |
+| `domov-room` | co se v místnosti děje: otevřené okno, co svítí a běží | `name`, `icon`, `entities`, `appliances`, `tap_action` |
 | `domov-house` | to samé pro celý dům: teplota, světla, co hraje, odvlhčovače | `show`, `entities` |
-| `domov-graph` | graf za 24 hodin | `entity` |
-| `domov-device` | zařízení, pozná se podle entity | `entity`, `place` |
-| `domov-button` | nízké tlačítko | `entity` nebo `tap_action`, `confirm`, `lock` |
-| `domov-media` | přehrávač nebo jen hlasitost | `entity`, `show`, `place`, `volume` |
-| `domov-network` | zařízení v síti (`device_tracker` nebo AsusRouter), Wi-Fi bod, jeho připojení, neznámá zařízení s políčkem na jméno | `entity`, `show` |
 | `domov-people` | kdo je doma | `people` |
+| `domov-device` | zařízení, vzhled se pozná podle entity | `entity`, `place` |
+| `domov-socket` | zásuvka s odpočtem | `entity`, `timer`, `minutes`, `power`, `connected` |
+| `domov-appliance` | sušička, pračka, myčka | `entity`, `phase`, `end`, `program`, `last` |
+| `domov-media` | přehrávač nebo jen hlasitost | `entity`, `show`, `place`, `volume` |
+| `domov-tv` | televize se zdroji, kanály a hlasitostí | `entity`, `sources`, `script`, `channels`, `max` |
+| `domov-network` | zařízení v síti (`device_tracker` nebo AsusRouter) | `entity` |
+| `domov-wifi` | Wi-Fi bod a přes co je připojený | `entity`, `clients`, `link`, `key`, `optional` |
+| `domov-unknown` | neznámá zařízení s políčkem na jméno | `entity`, `script` |
+| `domov-number` | číslo, které za hranicí zoranžoví nebo zčervená | `entity`, `attribute`, `digits`, `orange_above`, `red_above`, `orange_below`, `red_below` |
+| `domov-fill` | zaplnění s pruhem, nebo víc sloupců (inkoust) | jako `domov-number`, navíc `max`, `value`, `levels` |
+| `domov-graph` | graf za 24 hodin | `entity` |
 | `domov-camera` | obrázek `image` nebo `camera`, návštěva z Frigate | `entity`, `index` |
-| `domov-tile` | cokoli jiného s vlastním textem a barvou | `entity`, `value`, `label`, `color` |
+| `domov-button` | nízké tlačítko | `entity` nebo `tap_action`, `confirm`, `lock` |
+| `domov-tile` | cokoli, co nemá svou kartu, s vlastním textem a barvou | `entity`, `value`, `label`, `color` |
 
 `domov-climate` podle `show`: `all` vše v jedné dlaždici · `temperature` · `humidity` · `air` kvalita vzduchu.
 
-`domov-device` podle entity: světlo a zásuvka (klepnutí na ikonu přepíná) · ventilátor nebo čistička s režimy a rychlostmi · termostat s tlačítky − a + · sekačka · cokoli s `minutes` je zásuvka s časovačem · `binary_sensor` okno, dveře nebo
-únik vody · `input_boolean` režim domu · `weather` venku · sušička, pračka nebo myčka s `end`, `phase`, `program` · `show: offline` zařízení, které neodpovídá.
+`domov-device` podle entity: světlo a zásuvka (klepnutí na ikonu přepíná) · ventilátor nebo čistička s režimy, rychlostmi a otáčením · termostat · sekačka · `binary_sensor` okno, dveře nebo
+únik vody · `input_boolean` režim domu · `weather` venku · `show: offline` zařízení, které neodpovídá.
+
+`domov-number` a `domov-fill`: `limit_entity` je jiná entita, podle které se bere barva. `domov-tv`: každý zdroj má `name` a `source`, přepne ho `script` (dostane proměnnou `zdroj`), jinak sama televize.
 
 Název a ikona se vezmou z entity, když nejsou vyplněné. `name`, `icon`, `label`, `color` a `tap_action` jde přepsat u každé karty.
 
@@ -194,8 +219,9 @@ Uložit kartu s chybou HA dovolí, náhled v editoru ale chybu ukáže hned.
 
 ## Starší verze
 
-Verze 0.10 a 0.11 skládaly stránky z oblastí a komponent. Verze 1.0 to nedělá: komponenty a senzory `sensor.domov_*` při prvním startu odstraní a karty berou senzory
-ze svého nastavení. `rooms:`, `dashboard:` a `activity_colors:` v `domov.yaml` smažte.
+- Verze 1.0 měla v jedné kartě víc věcí, časovač zásuvek a šablony automatizací. Ve verzi 1.1 mají zásuvka, sušička, televize, Wi-Fi bod a neznámá zařízení vlastní karty, sloupce (`levels`) jsou v `domov-fill`
+  a `auto_off:` v `domov.yaml` smažte, místo něj je časovač v HA (viz výš).
+- Verze 0.10 a 0.11 skládaly stránky z oblastí. Komponenty a senzory `sensor.domov_*` se při prvním startu odstraní, `rooms:`, `dashboard:` a `activity_colors:` v `domov.yaml` smažte.
 
 ## Vývoj
 

@@ -11,7 +11,6 @@ from homeassistant.helpers import entity_registry as er
 
 def _entities(settings: dict[str, Any]) -> Iterator[tuple[str, str]]:
     """Return places and entities written there."""
-    yield from (("auto_off", entity_id) for entity_id in settings.get("auto_off") or {})
     yield from ((f"sources → {name}", value) for name, value in (settings.get("sources") or {}).items())
     if unnamed := (settings.get("network") or {}).get("unnamed"):
         yield "network → unnamed", unnamed

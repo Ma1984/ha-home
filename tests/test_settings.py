@@ -9,25 +9,26 @@ sys.path.insert(0, str(Path(__file__).parents[1]))
 
 from custom_components.domov.settings import SettingsError, SettingsFile, check, parse  # noqa: E402
 
-GOOD = "auto_off:\n  switch.bedroom: 60\n"
+GOOD = "limits:\n  idle_power: 60\n"
 
 
 def test_template_is_valid(tmp_path: Path) -> None:
     file = SettingsFile(str(tmp_path))
-    assert "auto_off" not in file.load() or file.load()["auto_off"] == {}
+    assert file.load()["tiles"]["value_size"] == 26
     assert "# Nastavení" in file.text()
 
 
 def test_empty_sections_are_ignored() -> None:
-    assert check({"auto_off": None, "tiles": {"value_size": 30}}) == {"tiles": {"value_size": 30}}
+    assert check({"limits": None, "tiles": {"value_size": 30}}) == {"tiles": {"value_size": 30}}
     assert check(None) == {}
 
 
 @pytest.mark.parametrize(
     ("text", "part"),
     [
-        ("auto_off:\n  light.a: 60\n", "auto_off"),
-        ("auto_off:\n  switch.a: hodina\n", "switch.a"),
+        ("sources:\n  weather: light.a\n", "weather"),
+        ("limits:\n  idle_power: hodina\n", "idle_power"),
+        ("auto_off:\n  switch.a: 60\n", "auto_off"),
         ("pokoje: {}\n", "pokoje"),
         ("tiles: [1", "řádku 1"),
         ("tiles:\n\tpadding: 5\n", "řádku 2: odsazuje se mezerami"),
@@ -48,7 +49,7 @@ def test_save_keeps_backup(tmp_path: Path) -> None:
     file.save(GOOD)
     file.save(GOOD.replace("60", "90"))
     assert (tmp_path / "domov.yaml.bak").read_text(encoding="utf-8") == GOOD
-    assert file.load()["auto_off"]["switch.bedroom"] == 90
+    assert file.load()["limits"]["idle_power"] == 90
 
 
 @pytest.mark.parametrize(
@@ -59,8 +60,8 @@ def test_save_keeps_backup(tmp_path: Path) -> None:
         ("tiles:\n  valu_size: 26\n", "nemá to být „value_size“?"),
         ("limits:\n  cold_below: 25\n  warm_above: 22\n", "musí být méně"),
         ("access:\n  users: [nekdo]\n", "není ID uživatele"),
-        (GOOD + "  switch.bedroom: 30\n", "je v souboru dvakrát, podruhé na řádku 3"),
-        (GOOD + "  switch.b: 0\n", "1 až 1440"),
+        (GOOD + "  idle_power: 30\n", "je v souboru dvakrát, podruhé na řádku 3"),
+        (GOOD + "  pollution_level: 9\n", "1 až 5"),
         ("network:\n  rename:\n    - ['([', x]\n", "regulární výraz"),
         ("theme:\n  dark:\n    --card-background-color: red\n", "bez „--“"),
     ],
@@ -73,5 +74,5 @@ def test_nonsense_is_refused(text: str, part: str) -> None:
 
 def test_all_mistakes_are_reported_at_once() -> None:
     with pytest.raises(SettingsError) as err:
-        check({"tiles": {"value_size": 500, "paddin": 1}, "auto_off": {"switch.a": 0}})
+        check({"tiles": {"value_size": 500, "paddin": 1}, "limits": {"idle_power": -1}})
     assert str(err.value).count(" · ") == 2

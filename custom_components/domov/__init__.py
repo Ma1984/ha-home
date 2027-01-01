@@ -11,14 +11,13 @@ from typing import Any
 
 import voluptuous as vol
 
-from homeassistant.auth.permissions.const import POLICY_CONTROL
 from homeassistant.components import websocket_api
 from homeassistant.components.frontend import add_extra_js_url, remove_extra_js_url
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_ENTITY_ID, EVENT_THEMES_UPDATED
+from homeassistant.const import EVENT_THEMES_UPDATED
 from homeassistant.core import HomeAssistant, ServiceCall, callback
-from homeassistant.exceptions import ServiceValidationError, Unauthorized
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv, entity_registry as er, issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
@@ -27,11 +26,10 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
-from . import blueprints, theme
-from .const import DOMAIN, ISSUE_INVALID, ISSUE_SUSPICIOUS, SETTINGS_FILE, SIGNAL_TIMERS, SIGNAL_UPDATED, STATIC_URL, TILE_FILE, WATCH_SECONDS
+from . import theme
+from .const import DOMAIN, ISSUE_INVALID, ISSUE_SUSPICIOUS, SETTINGS_FILE, SIGNAL_UPDATED, STATIC_URL, TILE_FILE, WATCH_SECONDS
 from .review import async_review, async_review_users
 from .settings import SettingsError, SettingsFile
-from .sockets import Sockets
 
 _LOGGER = logging.getLogger(__name__)
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -43,7 +41,6 @@ class DomovData:
     """Runtime data of the integration."""
 
     file: SettingsFile
-    sockets: Sockets
     settings: dict[str, Any] = field(default_factory=dict)
     stamp: tuple[int, int] | None = None
     suspicious: bool = False
@@ -71,16 +68,6 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         except SettingsError as err:
             raise ServiceValidationError(f"{SETTINGS_FILE}: {err}") from err
 
-    async def turn_on_for(call: ServiceCall) -> None:
-        sockets = _loaded_entry(hass).runtime_data.sockets
-        user = await hass.auth.async_get_user(call.context.user_id) if call.context.user_id else None
-        for entity_id in call.data[ATTR_ENTITY_ID]:
-            if user and not user.permissions.check_entity(entity_id, POLICY_CONTROL):
-                raise Unauthorized(context=call.context, entity_id=entity_id, permission=POLICY_CONTROL)
-            await sockets.async_turn_on_for(entity_id, call.data["minutes"], call.context)
-
-    minutes = vol.All(vol.Coerce(int), vol.Range(min=1, max=1440))
-    hass.services.async_register(DOMAIN, "turn_on_for", turn_on_for, vol.Schema({vol.Required(ATTR_ENTITY_ID): cv.entities_domain("switch"), vol.Required("minutes"): minutes}))
     async_register_admin_service(hass, DOMAIN, "reload", reload)
     async_register_admin_service(hass, DOMAIN, "save_settings", save, vol.Schema({vol.Required("text"): cv.string}))
     return True
@@ -95,21 +82,22 @@ def _loaded_entry(hass: HomeAssistant) -> DomovConfigEntry:
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Versions 0.6 to 0.11 had sensors and components of rooms. Cards take everything from their own settings now."""
-    if entry.version == 1 and entry.minor_version < 3:
+    """Versions 0.6 to 0.11 had sensors and components of rooms, version 1.0 had timers of sockets and blueprints. Only cards and the theme are left."""
+    if entry.version == 1 and entry.minor_version < 4:
         for subentry_id in list(entry.subentries):
             hass.config_entries.async_remove_subentry(entry, subentry_id)
         registry = er.async_get(hass)
         for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
             registry.async_remove(entity.entity_id)
-        hass.config_entries.async_update_entry(entry, minor_version=3)
+        for leftover in ("timers", "blueprints"):
+            await Store(hass, 1, f"{DOMAIN}.{leftover}").async_remove()
+        hass.config_entries.async_update_entry(entry, minor_version=4)
     return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: DomovConfigEntry) -> bool:
     """Load the settings, the theme and the tile."""
-    sockets = Sockets(hass, entry)
-    entry.runtime_data = DomovData(SettingsFile(hass.config.config_dir), sockets)
+    entry.runtime_data = DomovData(SettingsFile(hass.config.config_dir))
     try:
         await async_load_settings(hass, entry, force=True)
     except SettingsError as err:
@@ -117,11 +105,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: DomovConfigEntry) -> boo
         _LOGGER.error("%s is not valid, the last valid version is used: %s", SETTINGS_FILE, err)
         entry.runtime_data.settings = await _last_valid(hass).async_load() or {}
         theme.async_apply(hass, entry.runtime_data.settings)
-
-    try:
-        await blueprints.async_install(hass)
-    except OSError as err:
-        _LOGGER.warning("Blueprints were not installed: %s", err)
 
     content = await hass.async_add_executor_job((FRONTEND_DIR / TILE_FILE).read_bytes)
     url = f"{STATIC_URL}/{TILE_FILE}?v={hashlib.sha256(content).hexdigest()[:12]}"
@@ -147,9 +130,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: DomovConfigEntry) -> boo
 
     async def started(_hass: HomeAssistant) -> None:
         await async_review_settings(hass, entry)
-        await sockets.async_start()
-        entry.async_on_unload(sockets.stop)
-        entry.async_on_unload(async_dispatcher_connect(hass, SIGNAL_UPDATED, sockets.refresh))
 
     entry.async_on_unload(async_at_started(hass, started))
     return True
@@ -234,16 +214,8 @@ def websocket_settings(hass: HomeAssistant, connection: websocket_api.ActiveConn
     def send() -> None:
         entries: list[DomovConfigEntry] = hass.config_entries.async_loaded_entries(DOMAIN)
         data = entries[0].runtime_data if entries else None
-        settings = {key: value for key, value in data.settings.items() if key != "theme"} if data else {}
-        connection.send_event(msg["id"], {**settings, "timers": data.sockets.timers if data else {}})
+        connection.send_event(msg["id"], {key: value for key, value in data.settings.items() if key != "theme"} if data else {})
 
-    stop = [async_dispatcher_connect(hass, signal, send) for signal in (SIGNAL_UPDATED, SIGNAL_TIMERS)]
-
-    @callback
-    def unsubscribe() -> None:
-        for each in stop:
-            each()
-
-    connection.subscriptions[msg["id"]] = unsubscribe
+    connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, SIGNAL_UPDATED, send)
     connection.send_result(msg["id"])
     send()

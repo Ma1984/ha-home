@@ -240,7 +240,6 @@ SETTINGS = section(
         ),
         "limits": limits,
         "comfort": section({"heating": comfort_limits, "rest": comfort_limits}, "heating"),
-        "auto_off": table(entity("switch"), number(1, 1440, whole=True)),
         "access": section({"users": list_of(matching(USER, "není ID uživatele. Je to 32 znaků z Nastavení → Osoby → Uživatelé")), "message": text}),
         "sources": section({"outdoor_air": entity("sensor"), "camera_visits": entity("sensor"), "weather": entity("weather"), "heating_season": entity("input_boolean", "binary_sensor", "switch")}),
         "network": section(
@@ -272,10 +271,6 @@ tiles:
 access:
   users: []
   message: Tohle může jen správce.
-
-# Zásuvky, které se po zapnutí samy vypnou (odvlhčovač, sušák), a za kolik minut.
-auto_off: {}
-#  switch.loznice_odvlhcovac: 60
 
 # Odkud je venkovní teplota a vlhkost. Bez ní dlaždice nepozná, jestli větrání pomůže.
 sources: {}
@@ -313,7 +308,7 @@ def check(data: Any) -> dict[str, Any]:
 
 
 def check_duplicates(content: str) -> None:
-    """The same name twice in one place: YAML would silently use the last one, for example one of two sockets."""
+    """The same name twice in one place: YAML would silently use the last one."""
 
     def walk(node: yaml.Node | None, place: str) -> None:
         if isinstance(node, yaml.MappingNode):

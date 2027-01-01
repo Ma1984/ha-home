@@ -19,7 +19,7 @@ console.info = () => {};
 const source = readFileSync(new URL('../custom_components/domov/frontend/domov-tile.js', import.meta.url), 'utf8');
 await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 
-const SETTINGS = { sources: { weather: 'weather.home' }, access: { users: ['user1'] }, limits: { humid_above: 70 }, auto_off: { 'switch.dry': 60 }, timers: {} };
+const SETTINGS = { sources: { weather: 'weather.home' }, access: { users: ['user1'] }, limits: { humid_above: 70 } };
 function tile(config, states, user = { is_admin: true, id: 'admin' }, extra = {}) {
   const all = Object.fromEntries(Object.entries(states).map(([id, s]) => {
     const [state, attributes = {}] = [].concat(s);
@@ -131,7 +131,6 @@ test('red always colours the whole tile, also when the tint has its own rule', (
 test('a device is recognised by its entity', () => {
   const view = (config) => tile({ type: 'custom:domov-device', ...config }, { 'binary_sensor.w': ['off', { device_class: 'moisture' }], 'binary_sensor.d': ['off', { device_class: 'window' }] });
   assert.equal(view({ entity: 'light.a' }).view, 'light');
-  assert.equal(view({ entity: 'switch.a', minutes: [30] }).view, 'timer_switch');
   assert.equal(view({ entity: 'input_boolean.a' }).view, 'mode');
   assert.equal(view({ entity: 'binary_sensor.w' }).model.value, 'Sucho');
   assert.equal(view({ entity: 'binary_sensor.d' }).model.value, 'Zavřené');
@@ -173,7 +172,7 @@ test('a tap can depend on the state', () => {
 
 test('a card refuses settings of another card and explains it', () => {
   assert.throws(() => tile({ type: 'custom:domov-device', entity: 'light.a', humidity: 'sensor.h' }, {}), /Zařízení: nastavení „humidity“ sem nepatří/);
-  assert.throws(() => tile({ type: 'custom:domov-room', entities: ['light.a'], minutes: [5] }, {}), /sem nepatří/);
+  assert.throws(() => tile({ type: 'custom:domov-room', entities: ['light.a'], minutes: [5] }, {}), /má ho karta Zásuvka s odpočtem/);
   assert.equal(tile({ ...CLIMATE, show: 'temperature', grid_options: {}, card_mod: {}, visibility: [] }, {}).view, 'temperature');
   assert.match(tile({ type: 'custom:domov-climate', temperature: 'sensor.t', show: 'humidity' }, {}).model.label, /Vyber: vlhkost/);
 });
@@ -227,8 +226,8 @@ test('typos are recognised, new settings of Home Assistant are not refused', () 
 });
 
 test('what is going on in a room, from the devices chosen in the card', () => {
-  const entities = ['light.a', 'switch.tree', 'switch.dry', 'binary_sensor.w', 'fan.a', 'media_player.tv'];
-  const of = (more = {}) => tile({ type: 'custom:domov-room', name: 'Hala', entities, tap_action: { action: 'navigate', navigation_path: '/x' } }, {
+  const entities = ['light.a', 'switch.tree', 'binary_sensor.w', 'fan.a', 'media_player.tv'];
+  const of = (more = {}) => tile({ type: 'custom:domov-room', name: 'Hala', entities, appliances: ['switch.dry'], tap_action: { action: 'navigate', navigation_path: '/x' } }, {
     'light.a': ['off', { friendly_name: 'Hala - Lustr' }], 'switch.tree': ['off', { friendly_name: 'Hala - Stromeček' }], 'switch.dry': ['off', { friendly_name: 'Hala - Odvlhčovač' }], 'binary_sensor.w': ['off', { device_class: 'window' }],
     'fan.a': ['off', { friendly_name: 'Hala - Čistička' }], 'media_player.tv': ['off', { device_class: 'tv' }], ...more }).model;
   assert.deepEqual([of().name, of().label, of().color, of().tap_action.navigation_path], ['Hala', 'Nic neběží', 'grey', '/x']);
@@ -243,10 +242,10 @@ test('cards work with plain entities of any house', () => {
     'sensor.pracka_stav': ['run', { friendly_name: 'Pračka stav' }], 'sensor.end': new Date(Date.now() + 36e5).toISOString(), 'weather.home': ['rainy', { temperature: 7 }], 'person.a': 'not_home', 'switch.a': ['on', { friendly_name: 'Bojler' }], 'timer.a': 'idle' };
   assert.deepEqual(tile({ type: 'custom:domov-network', entity: 'device_tracker.phone' }, states).model.lines, ['Připojeno', '10.0.0.5', 'AA:BB']);
   assert.equal(tile({ type: 'custom:domov-camera', entity: 'image.door' }, states).model.image, '/api/x');
-  assert.match(tile({ type: 'custom:domov-device', entity: 'sensor.pracka_stav', end: 'sensor.end' }, states).model.value, /1 h 0 min|60 min|59 min/);
+  assert.match(tile({ type: 'custom:domov-appliance', entity: 'sensor.pracka_stav', end: 'sensor.end' }, states).model.value, /1 h 0 min|60 min|59 min/);
   assert.equal(tile({ type: 'custom:domov-device', entity: 'weather.home' }, states).model.label, 'Déšť');
   assert.equal(tile({ type: 'custom:domov-people', people: [{ entity: 'person.a', name: 'A' }] }, states).model.people[0].place, 'Pryč');
-  assert.equal(tile({ type: 'custom:domov-device', entity: 'switch.a', minutes: ['30'] }, states).model.name, 'Bojler');
+  assert.equal(tile({ type: 'custom:domov-socket', entity: 'switch.a', minutes: ['30'] }, states).model.name, 'Bojler');
 });
 
 const AREAS = {
@@ -287,21 +286,70 @@ test('fan, thermostat and mower', () => {
   assert.equal(of('fan.purifier', { 'fan.purifier': ['on', { percentage: 66, percentage_step: 33.3, supported_features: 1 }], 'sensor.quality': 'unknown' }).value, 'Střední');
   assert.equal(of('fan.purifier', { 'fan.purifier': 'unavailable' }).value, 'Nedostupná');
   const thermostat = of('climate.hall');
-  assert.deepEqual([thermostat.value, thermostat.label, thermostat.icon, thermostat.controls[1].tap_action.data.temperature], ['18,9', 'Topí na 19,0 °C', 'mdi:fire', 19.5]);
-  assert.equal(tile({ type: 'custom:domov-device', entity: 'lawn_mower.a' }, { 'lawn_mower.a': 'mowing' }).model.value, 'Seká');
+  assert.deepEqual([thermostat.value, thermostat.label, thermostat.icon, thermostat.icon_color], ['18,9', 'Nastaveno 19 °C · právě se topí', 'mdi:fire', 'orange']);
+  const narrow = tile({ type: 'custom:domov-device', entity: 'climate.hall', grid_options: { columns: 6 } }, { 'climate.hall': ['heat', { current_temperature: 20, temperature: 19.5, hvac_action: 'idle' }] }).model;
+  assert.deepEqual([narrow.value, narrow.label, narrow.icon], ['20,0', 'Nastaveno 19,5 °C', 'mdi:fire-off']);
+  assert.deepEqual([of('climate.hall', { 'climate.hall': 'unavailable' }).label, of('climate.hall', { 'climate.hall': 'unavailable' }).color], ['Nejde se připojit', 'orange']);
+  const near = { entities: Object.fromEntries(['lawn_mower.a', 'sensor.power', 'binary_sensor.net'].map((id) => [id, { entity_id: id, device_id: 'm' }])) };
+  const mower = (net) => tile({ type: 'custom:domov-device', entity: 'lawn_mower.a' }, { 'lawn_mower.a': 'mowing', 'sensor.power': ['80', { device_class: 'battery' }], 'binary_sensor.net': [net, { device_class: 'connectivity' }] }, undefined, near).model;
+  assert.deepEqual([mower('on').value, mower('on').label, mower('off').label], ['Seká', 'Baterie 80 %', 'Baterie 80 % · bez připojení']);
+  const stand = tile({ type: 'custom:domov-device', entity: 'fan.stand' }, { 'fan.stand': ['on', { preset_modes: ['Straight Wind', 'Natural Wind'], preset_mode: 'Natural Wind', percentage: 40, oscillating: true, supported_features: 59 }] }).model;
+  assert.deepEqual([stand.value, stand.icon, ...stand.buttons.map((each) => each.name || each.icon)], ['Přírodní', 'mdi:fan', 'Přímý', 'Přírodní', 'Nízký', 'Střední', 'Vysoký', 'mdi:arrow-left-right', 'mdi:power']);
+  assert.deepEqual([stand.buttons[5].active, stand.buttons[5].tap_action.perform_action, stand.buttons[5].tap_action.data.oscillating], [true, 'fan.oscillate', false]);
 });
 
-test('a socket that turns itself off', () => {
-  const model = (state, timer) => {
-    SETTINGS.timers = timer ? { 'switch.dry': timer } : {};
-    return tile({ type: 'custom:domov-device', entity: 'switch.dry', minutes: [60, 120] }, { 'switch.dry': state }).model;
-  };
-  const on = model('on', { end: new Date(Date.now() + 30 * 60000).toISOString(), minutes: 60 });
+test('a socket with a countdown of Home Assistant', () => {
+  const model = (state, timer, config = {}) => tile({ type: 'custom:domov-socket', entity: 'switch.dry', minutes: [60, 120], ...config }, { 'switch.dry': state, ...(timer ? { [config.timer || 'timer.dry']: timer } : {}) }).model;
+  const running = (duration) => ['active', { duration, finishes_at: new Date(Date.now() + 30 * 60000).toISOString() }];
+  const on = model('on', running('1:00:00'));
   assert.match(on.value, /^(30:00|29:5\d)$/); assert.match(on.label, /^Běží do/); assert.ok(on.bar > 49 && on.bar < 51);
   assert.deepEqual(on.controls.map((button) => !!button.active), [true, false, true]);
-  assert.deepEqual([on.controls[1].tap_action.perform_action, on.controls[1].tap_action.target.entity_id, on.controls[1].tap_action.data.minutes], ['domov.turn_on_for', 'switch.dry', 120]);
-  assert.equal(model('on').label, 'Běží bez časovače');
-  assert.equal(model('off').value, 'Vypnutý');
+  assert.deepEqual([on.controls[1].tap_action.perform_action, on.controls[1].tap_action.target.entity_id, on.controls[1].tap_action.data.duration], ['timer.start', 'timer.dry', 7200]);
+  assert.deepEqual(model('on', running('2:00:00'), { timer: 'timer.other' }).controls.map((button) => !!button.active), [false, true, true]);
+  assert.equal(model('on', ['idle', { duration: '1:00:00' }]).label, 'Běží bez časovače');
+  // Without a timer nothing could turn the socket off, so there is nothing to offer.
+  assert.equal(model('on').controls.length, 1);
+  assert.equal(model('off', ['idle', { duration: '1:00:00' }]).value, 'Vypnutý');
+});
+
+test('a number with limits and how full something is', () => {
+  const states = { 'sensor.t': ['76.4', { unit_of_measurement: '°C' }], 'sensor.p': ['81.2', { unit_of_measurement: '%' }], 'sensor.free': '12.6', 'sensor.v': '255', 'sensor.cost': ['5', { today: 48.3, quota: 50 }], 'sensor.off': 'unknown' };
+  const of = (type, config) => { const m = tile({ type: `custom:domov-${type}`, ...config }, states).model; return [m.value, m.color, m.label, m.bar]; };
+  assert.deepEqual(of('number', { entity: 'sensor.t', digits: 0, orange_above: 75, red_above: 90, label: 'V {sensor.p|0} %' }), ['76 °C', 'orange', 'V 81 %', undefined]);
+  assert.deepEqual(of('number', { entity: 'sensor.t', red_above: 70 }).slice(0, 2), ['76,4 °C', 'red']);
+  assert.deepEqual(of('number', { entity: 'sensor.t', limit_entity: 'sensor.v', orange_below: 207, orange_above: 253 })[1], 'orange');
+  assert.deepEqual(of('number', { entity: 'sensor.cost', attribute: 'today', unit: 'Kč', digits: 0 }).slice(0, 2), ['48 Kč', 'grey']);
+  assert.deepEqual(of('number', { entity: 'sensor.off', orange_above: 1 }).slice(0, 2), ['?', 'grey']);
+  assert.deepEqual(of('number', { entity: 'sensor.p', orange_below: 25, red_below: 10 })[1], 'green');
+  assert.deepEqual(of('fill', { entity: 'sensor.p', digits: 0, orange_above: 70, red_above: 80 }), ['81 %', 'red', undefined, 81.2]);
+  assert.deepEqual(of('fill', { entity: 'sensor.p', value: '{sensor.free|0} GB', label: 'Volno' }), ['13 GB', 'grey', 'Volno', 81.2]);
+  assert.deepEqual(of('fill', { entity: 'sensor.cost', attribute: 'today', max: 100, unit: 'GB', digits: 0 }), ['48 GB', 'grey', undefined, 48.3]);
+  assert.deepEqual(tile({ type: 'custom:domov-fill', levels: [{ entity: 'sensor.p', name: 'Černá', color: '#000' }] }, states).model.levels[0].value, 81.2);
+});
+
+test('a television', () => {
+  const config = { type: 'custom:domov-tv', entity: 'media_player.tv', script: 'script.source', channels: 'input_select.channel', max: 14, sources: [{ name: 'YouTube', source: 'YouTube' }, { name: 'Netflix', source: 'Netflix', script: 'script.netflix' }, { name: 'Živě', source: 'Live TV' }] };
+  const of = (state, attributes, more = {}) => tile({ ...config, ...more }, { 'media_player.tv': [state, attributes], 'input_select.channel': '12 · ČT1 HD T2' }).model;
+  const live = of('on', { source: 'Live TV', volume_level: 0.14, is_volume_muted: true });
+  assert.deepEqual([live.value, live.tint, live.height, live.tap_action.entity], ['ČT1', true, 3, 'input_select.channel']);
+  assert.deepEqual(live.controls.map(({ icon }) => icon), ['mdi:chevron-left', 'mdi:chevron-right', 'mdi:power']);
+  assert.deepEqual(live.buttons.map(({ name, active }) => [name, active]), [['YouTube', false], ['Netflix', false], ['Živě', true]]);
+  assert.deepEqual([live.buttons[0].tap_action.perform_action, live.buttons[0].tap_action.data.zdroj, live.buttons[1].tap_action.perform_action], ['script.source', 'YouTube', 'script.netflix']);
+  const row = live.volume_row;
+  assert.deepEqual([row.slider.value, row.slider.max, row.after[0].tap_action.data.volume_level, row.before[0].tap_action.data.volume_level, row.after[1].active, row.after[1].tap_action.data.is_volume_muted], [14, 14, 0.14, 0.13, true, false]);
+  const other = of('on', { source: 'YouTube' });
+  assert.deepEqual([other.value, other.controls.length, other.tap_action.action], ['YouTube', 1, 'more-info']);
+  const off = of('off', {});
+  assert.deepEqual([off.value, off.color, off.height, off.volume_row, off.buttons.length], ['Vypnutá', 'grey', 2, null, 3]);
+  assert.equal(of('on', {}, { script: undefined }).buttons[0].tap_action.perform_action, 'media_player.select_source');
+});
+
+test('a Wi-Fi point and what it is connected through', () => {
+  const states = { 'binary_sensor.p': 'on', 'sensor.n': '7', 'sensor.net': ['x', { body: { kids: { pres: 'Patro', pasmo: '5 GHz', dbm: -60 } } }] };
+  const point = tile({ type: 'custom:domov-wifi', entity: 'binary_sensor.p', clients: 'sensor.n', link: 'sensor.net', key: 'kids' }, states).model;
+  assert.deepEqual([point.value, point.unit, point.label], [7, 'zařízení', 'Přes Patro']);
+  const link = tile({ type: 'custom:domov-wifi', link: 'sensor.net', key: 'kids' }, states).model;
+  assert.deepEqual([link.name, link.value, link.label], ['Připojený přes', 'Patro', '5 GHz · signál −60 dBm']);
 });
 
 test('a graph knows its colour and range from the sensor', async () => {
@@ -317,7 +365,7 @@ test('a graph knows its colour and range from the sensor', async () => {
 });
 
 test('unknown devices in the network', () => {
-  const at = (attributes, hass = {}) => tile({ type: 'custom:domov-network', show: 'unknown', entity: 'sensor.net', script: 'script.name' }, { 'sensor.net': ['Pozor', attributes] }, undefined, hass);
+  const at = (attributes, hass = {}) => tile({ type: 'custom:domov-unknown', entity: 'sensor.net', script: 'script.name' }, { 'sensor.net': ['Pozor', attributes] }, undefined, hass);
   const phone = { tracker: 'device_tracker.a', jmeno: 'iPhone', mac: 'AA:BB:CC:DD:EE:FF', ip: '10.0.0.7' };
   assert.deepEqual([at({}).model.value, at({}).model.naming], ['Žádná', null]);
   const fresh = at({ nova: ['Watch'] }).model;
@@ -327,9 +375,6 @@ test('unknown devices in the network', () => {
 });
 
 test('what used to need a helper', () => {
-  const tv = { type: 'custom:domov-tile', entity: 'media_player.tv', volume_row: { entity: 'media_player.tv', max: 14, buttons: [{ icon: 'mdi:volume-high', active: { entity: 'media_player.tv.is_volume_muted', state: 'true' }, tap_action: { action: 'more-info' } }] } };
-  const row = tile(tv, { 'media_player.tv': ['on', { volume_level: 0.14, is_volume_muted: true }] }).model.volume_row;
-  assert.deepEqual([row.slider.value, row.slider.max, row.after[0].tap_action.data.volume_level, row.before[0].tap_action.data.volume_level, row.after[1].active], [14.000000000000002, 14, 0.14, 0.13, true]);
   const people = (state) => tile({ type: 'custom:domov-people', people: [{ entity: 'person.a', name: 'A', place: 'sensor.phone' }] }, { 'person.a': state, 'sensor.phone': ['Long 1', { Locality: 'Hlučín' }] }).model.people[0].place;
   assert.deepEqual([people('home'), people('not_home'), people('Práce')], ['Doma', 'Hlučín', 'Práce']);
   SETTINGS.sources.outdoor_air = 'sensor.aqi';
