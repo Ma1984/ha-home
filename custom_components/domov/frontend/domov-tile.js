@@ -102,6 +102,8 @@ const ago = (value) => {
   const hours = Math.round((Date.now() - parseDate(value)) / 36e5);
   return isNaN(hours) ? '?' : hours < 1 ? 'Před chvílí' : hours < 48 ? `Před ${hours} ${hours === 1 ? 'hodinou' : 'hodinami'}` : `Před ${Math.round(hours / 24)} dny`;
 };
+/** How long something runs: "30 h", "10 dní". */
+const running = (hours) => (isNaN(hours) ? '?' : hours < 48 ? `${Math.floor(hours)} h` : `${Math.floor(hours / 24)} ${Math.floor(hours / 24) < 5 ? 'dny' : 'dní'}`);
 const numbers = (value) => String(value).match(/\d+(?:[.,]\d+)?/g) || [];
 const parts = (value) => String(value).split(' · ');
 
@@ -115,7 +117,7 @@ const FORMATS = {
   last: (v) => parts(v).at(-1),
   days: (v) => {
     const [, d, h] = /(\d+)d\s+(\d+)h/.exec(v) || [];
-    return d === undefined ? v : `${Number(d) > 0 ? `${d} d ` : ''}${h} h`;
+    return d === undefined ? v : running(d * 24 + Number(h));
   },
   since: ago,
   day: (v) => (isNaN(parseDate(v)) ? '?' : upperFirst(dayName(parseDate(v)))),
@@ -126,10 +128,7 @@ const FORMATS = {
     const d = daysAgo(parseDate(v));
     return isNaN(d) ? '?' : d <= 0 ? 'Dnes' : d === 1 ? 'Včera' : `Před ${d} dny`;
   },
-  uptime: (v) => {
-    const hours = (Date.now() - parseDate(v)) / 36e5;
-    return isNaN(hours) ? '?' : hours < 48 ? `${Math.floor(hours)} h` : `${Math.floor(hours / 24)} ${Math.floor(hours / 24) < 5 ? 'dny' : 'dní'}`;
-  },
+  uptime: (v) => running((Date.now() - parseDate(v)) / 36e5),
   first: (v) => (BAD.includes(v) ? '?' : upperFirst(String(v))),
   lower: (v) => (BAD.includes(v) ? '?' : String(v).toLowerCase()),
 };
