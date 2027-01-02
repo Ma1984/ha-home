@@ -199,7 +199,7 @@ test('every card offers only its own settings, and what it suggests is valid', (
   for (const { type, getEntitySuggestion } of window.customCards) {
     const card = elements[type].card;
     const names = (schema) => schema.flatMap((field) => (field.schema ? names(field.schema) : [field.name]));
-    for (const name of names(elements[type].getConfigForm().schema)) {
+    for (const name of names(card.form())) {
       assert.ok(card.fields.includes(name) || ['name', 'icon', 'label', 'color', 'tap_action'].includes(name), `${type}: ${name}`);
     }
     for (const id of Object.keys(states)) {
@@ -443,6 +443,32 @@ test('two values in one tile, each opens its own history', () => {
   assert.doesNotMatch(tile({ entity: 'sensor.cpu' }, { 'sensor.cpu': '1' }).html, /data-side/);
   assert.equal(tile({ ...config, unit: 'GB' }, { 'sensor.cpu': '1', 'sensor.ram': '2' }).html.match(/class="unit"/g).length, 2);
   assert.throws(() => el.setConfig({ ...config, type: 'custom:domov-tile', side_entity: 'ram' }), /není/);
+});
+
+test('the editor shows rules as a list and writes back only what changed', () => {
+  const { toForm, fromForm, schema } = elements['domov-editor'];
+  const names = (fields) => fields.flatMap((field) => (field.schema ? names(field.schema) : [field.name]));
+  const config = { type: 'custom:domov-tile', entity: 'sensor.a', value: { on: 'Běží', default: '?' }, label: [{ entity: 'sensor.b.x', starts: ['A', 'B'], text: 'Dobrá' }, { known: false, text: 'Nic' }, '{|0} W'],
+    color: [{ above: '1.2 * sensor.b', color: 'orange' }, { older_than_days: 1.25, color: 'red' }, 'grey'], icon: [{ if: [{ state: 'x' }], icon: 'mdi:lamp' }], bar: { entity: 'sensor.a', max: 20 }, grid_options: { columns: 6 } };
+  const data = toForm(config);
+  assert.equal(data.value, '?');
+  assert.deepEqual(data.value_rules, [{ test: 'je', than: 'on', result: 'Běží' }]);
+  assert.deepEqual(data.label_rules, [{ entity: 'sensor.b.x', test: 'začíná na', than: 'A, B', result: 'Dobrá' }, { test: 'nemá hodnotu', result: 'Nic' }]);
+  assert.deepEqual(fromForm(config, data), config);
+  // More conditions at once do not fit in the form: YAML box, no list.
+  const fields = schema(elements['domov-tile'].card, config);
+  assert.ok(names(fields).includes('color_rules') && !names(fields).includes('icon_rules'));
+  // A changed rule is written in the same form that the tile reads, the others stay.
+  const changed = fromForm(config, { ...data, label_rules: [...data.label_rules, { test: 'je víc než', than: '1,5', result: 'Moc' }], value_rules: [], value: '{}' });
+  assert.deepEqual(changed.label, [{ entity: 'sensor.b.x', starts: ['A', 'B'], text: 'Dobrá' }, { known: false, text: 'Nic' }, { above: 1.5, text: 'Moc' }, '{|0} W']);
+  assert.deepEqual([changed.value, changed.color], ['{}', config.color]);
+  assert.equal(fromForm(config, { ...data, bar: { entity: 'sensor.b' } }).bar, 'sensor.b');
+  tile(changed, { 'sensor.a': '1' });
+  assert.equal(data.color_rules[0].result, 'Oranžová – podívej se');
+  assert.deepEqual(fromForm(config, { ...data, color_rules: data.color_rules.slice(0, 1) }).color, [config.color[0], 'grey']);
+  assert.ok(names(schema(elements['domov-tile'].card, { entity: 'sensor.a', color: '{sensor.a.barva}' })).includes('color'));
+  // A setting that the form of a card does not have is added when the card uses it.
+  assert.ok(names(schema(elements['domov-button'].card, { entity: 'script.a', label: { on: 'a' } })).includes('label_rules'));
 });
 
 test('since when a device does not respond', async () => {

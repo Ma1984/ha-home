@@ -251,7 +251,9 @@ Za svislou čárou je formát, může jich být víc za sebou (`{sensor.x|last|l
 
 ### Pravidla
 
-Text, ikona i barva můžou být seznam pravidel. Platí první, které sedí; samotný text na konci je výchozí:
+Text, ikona i barva můžou být seznam pravidel. V editoru dlaždice jsou pod **Podle stavu: jiný text, barva, ikona**, pořadí se mění přetažením. Pole nahoře platí, když nesedí žádné pravidlo.
+
+V YAML platí první, které sedí; samotný text na konci je výchozí:
 
 ```yaml
 label:
@@ -264,7 +266,7 @@ label:
 ```
 
 Podmínky: `state`, `not`, `above`, `below`, `starts`, `contains`, `known` (true/false), `older_than_days`. Bez `entity` se týkají entity dlaždice; `entity` může
-být i atribut, výpočet nebo seznam entit, z nichž stačí jedna. Další podmínky, které musí platit zároveň, patří pod `if`. Výsledek je v `text`, `icon` nebo `color`.
+být i atribut, výpočet nebo seznam entit, z nichž stačí jedna. Další podmínky, které musí platit zároveň, patří pod `if`. Pravidlo s víc podmínkami editor ukáže jako YAML. Výsledek je v `text`, `icon` nebo `color`.
 
 Barvy mají jedno pravidlo pro všechny dlaždice a je v `domov.yaml`. `none` nebarví nic, `strip` pruh a ikonu, `tile` i celou dlaždici:
 

@@ -12,7 +12,7 @@
  *   humidity: sensor.bedroom_humidity
  */
 
-const VERSION = '1.6.1';
+const VERSION = '1.7.0';
 const BAD = ['unknown', 'unavailable', undefined, null, ''];
 const DAY = 86400000;
 const NBSP = '&nbsp;';
@@ -1800,6 +1800,8 @@ const limit = (name) => ({ name, selector: { number: { mode: 'box', step: 'any' 
 const limits = () => [pair(limit('orange_above'), limit('red_above')), pair(limit('orange_below'), limit('red_below'))];
 const attribute = () => ({ name: 'attribute', selector: { attribute: {} }, context: { filter_entity: 'entity' } });
 const DIGITS = { name: 'digits', selector: { number: { mode: 'box', min: 0, max: 3 } } };
+const COLOR_NAMES = { grey: 'Šedá – klid', green: 'Zelená – dobré', orange: 'Oranžová – podívej se', red: 'Červená – špatné', blue: 'Modrá – běží', amber: 'Žlutá – svítí' };
+const COLOR = { name: 'color', selector: { select: { mode: 'dropdown', options: Object.entries(COLOR_NAMES).map(([value, label]) => ({ value, label })) } } };
 const STRIP = select('strip', { always: 'Vždy', warning: 'Jen při upozornění', none: 'Nikdy' });
 
 const GRAPH = {
@@ -1904,7 +1906,8 @@ const CARDS = {
   },
   'domov-people': {
     kind: 'person', name: 'Kdo je doma', description: 'Fotky lidí a kde právě jsou.', fields: ['people', 'shorten'],
-    form: () => [{ name: 'people', selector: { object: {} } }],
+    form: () => [{ name: 'people', selector: { object: { multiple: true, label_field: 'name', fields: {
+      entity: { label: 'Osoba', required: true, selector: { entity: { filter: { domain: 'person' } } } }, name: { label: 'Jméno', selector: { text: {} } }, place: { label: 'Kde je (osoba nebo senzor)', selector: { entity: {} } } } } } }],
     stub: (hass) => ({ people: Object.keys(hass.states).filter((id) => id.startsWith('person.')).slice(0, 2).map((id) => ({ entity: id, name: hass.states[id].attributes.friendly_name, place: id })) }),
   },
   'domov-camera': {
@@ -1938,8 +1941,9 @@ const CARDS = {
     kind: 'tile', name: 'Obecná dlaždice', description: 'Hodnota libovolné entity s vlastním textem, barvou a pruhem. Pro všechno, co nemá svou kartu.',
     fields: ['entity', 'value', 'unit', 'side', 'side_name', 'side_label', 'side_entity', 'strip', 'bar', 'buttons', 'controls', 'confirm', 'lock', 'restricted', 'restricted_message'],
     form: () => [entity('entity'), NAMING, pair(text('value'), text('unit')), text('label'), STRIP,
-      more_settings('Druhá hodnota vpravo', pair(text('side_name'), text('side')), pair(text('side_label'), entity('side_entity'))),
-      { name: 'color', selector: { object: {} } }, { name: 'bar', selector: { object: {} } }, TAP],
+      COLOR, more_settings('Druhá hodnota vpravo', pair(text('side_name'), text('side')), pair(text('side_label'), entity('side_entity'))),
+      { name: 'bar', selector: { object: { label_field: 'entity', description_field: 'max', fields: {
+        entity: { label: 'Entita', required: true, selector: { entity: {} } }, max: { label: 'Plný stav: číslo nebo entita, prázdné = procenta', selector: { text: {} } } } } } }, TAP],
     stub: (hass, all) => ({ entity: all.find((id) => id.startsWith('sensor.')) || 'sun.sun' }),
     suggest: (hass, id) => (domainOf(id) === 'sensor' && !hass.states[id]?.attributes.unit_of_measurement ? [{ config: { entity: id, value: '{}' } }] : null),
   },
@@ -1953,8 +1957,8 @@ const LABELS = {
   orange_above: 'Oranžová nad', red_above: 'Červená nad', orange_below: 'Oranžová pod', red_below: 'Červená pod', limit_entity: 'Meze hlídají jinou entitu', hours: 'Kolik hodin', key: 'Klíč bodu v senzoru', people: 'Lidé', index: 'Kolikátá návštěva',
 };
 const HELP = {
-  pollution: 'Senzor VOC, prachu nebo CO₂. Co měří, se pozná samo.', opening: 'Když je otevřeno, dlaždice to napíše.', steam: 'Počítá se nejnižší vlhkost za hodinu, aby pára nehlásila vlhko.', value: 'Třeba {} pro stav, {sensor.x|1} pro číslo na jedno desetinné místo.', label: 'Stejný zápis jako u hodnoty.', color: 'Název barvy, nebo pravidla. První, které platí, vyhraje.',
-  bar: 'Entita s procenty, nebo {entity, max}.', confirm: 'Text otázky. Prázdné = neptat se.', people: 'Seznam: entity, name, place.', timer: 'Prázdné = stejný název jako zásuvka.', appliances: 'Zásuvky, které nejsou světlo: odvlhčovač, sušák…', script: 'U televize přepne zdroj, u sítě uloží jméno.',
+  pollution: 'Senzor VOC, prachu nebo CO₂. Co měří, se pozná samo.', opening: 'Když je otevřeno, dlaždice to napíše.', steam: 'Počítá se nejnižší vlhkost za hodinu, aby pára nehlásila vlhko.', value: 'Třeba {} pro stav, {sensor.x|1} pro číslo na jedno desetinné místo.', label: 'Stejný zápis jako u hodnoty.', color: 'Co která barva podbarví, je v domov.yaml.',
+  confirm: 'Text otázky. Prázdné = neptat se.', timer: 'Prázdné = stejný název jako zásuvka.', appliances: 'Zásuvky, které nejsou světlo: odvlhčovač, sušák…', script: 'U televize přepne zdroj, u sítě uloží jméno.',
   channels: 'Položky „12 · ČT1“. Šipky přepínají kanál.', max: 'U hlasitosti nejvyšší hodnota, u zaplnění plný stav (prázdné = procenta).', levels: 'Místo jednoho pruhu, třeba barvy v tiskárně.',
 };
 // ------------------------------------------------------------------------------------------------------------------ checks
@@ -2490,7 +2494,149 @@ const FIELDS = {
   },
 };
 
-const PLAIN = ['name', 'icon', 'value', 'unit', 'label', 'place'];
+// ------------------------------------------------------------------------------------------------------------------ editor
+//
+// The form of a card. A text, icon or colour that depends on a state is a list of rules in YAML; here it is the usual field ("otherwise") and
+// a list of rules that can be added, sorted and edited. What the form cannot show (more conditions at once) stays a small YAML box.
+
+const TEST_NAMES = { state: 'je', not: 'není', above: 'je víc než', below: 'je míň než', starts: 'začíná na', contains: 'obsahuje', known: 'má hodnotu', unknown: 'nemá hodnotu', older_than_days: 'je starší než (dní)' };
+const testKey = (name) => Object.keys(TEST_NAMES).find((key) => TEST_NAMES[key] === name) || 'state';
+const colorKey = (name) => Object.keys(COLOR_NAMES).find((key) => COLOR_NAMES[key] === name) || name;
+const NUMERIC_TESTS = ['above', 'below', 'older_than_days'];
+const CONTENTS = ['name', 'value', 'unit', 'label', 'color', 'icon', 'place', 'warning', 'side_name', 'side', 'side_label'];
+const resultKey = (field) => (['icon', 'color'].includes(field) ? field : 'text');
+
+/** YAML → { base, rules } for the form, null when the form cannot show it. */
+const splitRules = (value, field) => {
+  const words = (item) => item === undefined || (typeof item === 'string' && (field !== 'color' || !!COLOR_NAMES[item]));
+  const shown = (item) => (field === 'color' ? COLOR_NAMES[item] : item);
+  if (words(value)) {
+    return { base: value, rules: [] };
+  }
+  if (isObject(value)) {
+    const { default: base, ...map } = value;
+    return words(base) && Object.values(map).every(words) ? { base, rules: Object.entries(map).map(([than, result]) => ({ test: TEST_NAMES.state, than, result: shown(result) })) } : null;
+  }
+  if (!Array.isArray(value)) {
+    return null;
+  }
+  const list = [...value];
+  const base = typeof list.at(-1) === 'string' ? list.pop() : undefined;
+  if (!words(base)) {
+    return null;
+  }
+  const rules = list.map((rule) => {
+    const { entity: id, text: words_, icon: icon_, color: color_, ...tests } = isObject(rule) ? rule : {};
+    const [[test, than] = [], ...more] = Object.entries(tests);
+    const result = { text: words_, icon: icon_ ?? words_, color: color_ }[resultKey(field)];
+    const items = [].concat(than).map(String);
+    if (more.length || !TEST_NAMES[test] || !['undefined', 'string'].includes(typeof id) || result === undefined || !words(result) || (!NUMERIC_TESTS.includes(test) && items.some((item) => item.includes(',')))) {
+      return null;
+    }
+    return { ...(id ? { entity: id } : {}), ...(test === 'known' ? { test: TEST_NAMES[than ? 'known' : 'unknown'] } : { test: TEST_NAMES[test], than: items.join(', ') }), result: shown(result) };
+  });
+  return rules.includes(null) ? null : { base, rules };
+};
+
+/** The form → YAML. */
+const joinRules = ({ base, rules }, field) => {
+  const list = rules.map(({ entity: id, test: name, than = '', result = '' }) => {
+    const test = testKey(name);
+    const items = String(than).split(',').map((item) => item.trim());
+    const n = String(than).trim().replace(',', '.');
+    const value = NUMERIC_TESTS.includes(test) ? (n === '' || isNaN(n) ? than : Number(n)) : items.length > 1 ? items : items[0];
+    return { ...(id ? { entity: id } : {}), ...(['known', 'unknown'].includes(test) ? { known: test === 'known' } : { [test]: value }), [resultKey(field)]: field === 'color' ? colorKey(result) : result };
+  });
+  return !list.length ? base : base === undefined ? list : [...list, base];
+};
+
+const splitBar = (value, config) => (typeof value === 'string' && !value.includes('[[[') ? { entity: value === 'state' ? config.entity : value } : isObject(value) ? { ...value, ...(value.max === undefined ? {} : { max: String(value.max) }) } : null);
+const joinBar = (bar) => (!bar?.entity ? undefined : !bar.max ? bar.entity : { entity: bar.entity, max: isNaN(bar.max) ? bar.max : Number(bar.max) });
+
+const fieldNames = (schema) => schema.flatMap((field) => (field.schema ? fieldNames(field.schema) : [field.name]));
+const YAML_BOX = (name) => ({ name, selector: { object: {} } });
+const plainField = (name) => (name === 'icon' ? { name, selector: { icon: {} } } : name === 'color' ? COLOR : text(name));
+const ruleList = (name) => ({ name: `${name}_rules`, selector: { object: { multiple: true, fields: {
+  result: { label: LABELS[name], selector: name === 'color' ? { select: { mode: 'dropdown', options: Object.values(COLOR_NAMES) } } : plainField(name).selector },
+  test: { label: 'Když hodnota', required: true, selector: { select: { mode: 'dropdown', options: Object.values(TEST_NAMES) } } },
+  than: { label: 'S čím porovnat (víc možností odděl čárkou)', selector: { text: {} } },
+  entity: { label: 'Čí hodnota: entita, atribut nebo výpočet (prázdné = entita dlaždice)', selector: { entity: {} } },
+} } } });
+
+class DomovEditor extends HTMLElement {
+  static schema(card, config) {
+    const split = Object.fromEntries(CONTENTS.map((name) => [name, splitRules(config[name], name)]));
+    const fix = (field) => {
+      const { name } = field;
+      const yaml = split[name] === null || (name === 'tap_action' && Array.isArray(config[name])) || (name === 'bar' && config.bar !== undefined && !splitBar(config.bar, config));
+      return field.schema ? { ...field, schema: field.schema.map(fix) } : yaml ? YAML_BOX(name) : field;
+    };
+    const form = card.form();
+    const shown = fieldNames(form);
+    const others = CONTENTS.filter((name) => !shown.includes(name) && config[name] !== undefined).map((name) => fix(plainField(name)));
+    const ruled = CONTENTS.filter((name) => split[name] && (split[name].rules.length || (card.kind === 'tile' && ['value', 'label', 'icon', 'color'].includes(name))));
+    return [...form.map(fix), ...others, ...(ruled.length ? [more_settings('Podle stavu: jiný text, barva, ikona', ...ruled.map(ruleList))] : [])];
+  }
+
+  static toForm(config) {
+    const data = { ...config };
+    for (const name of CONTENTS) {
+      const split = splitRules(config[name], name);
+      if (split) {
+        Object.assign(data, { [name]: split.base, [`${name}_rules`]: split.rules });
+      }
+    }
+    data.bar = splitBar(config.bar, config) || config.bar;
+    return data;
+  }
+
+  /** Only what really changed is written again, the rest stays as it was in YAML. */
+  static fromForm(config, data) {
+    const before = DomovEditor.toForm(config);
+    const same = (...keys) => keys.every((key) => JSON.stringify(before[key]) === JSON.stringify(data[key]));
+    const result = { ...data };
+    for (const name of CONTENTS) {
+      if (splitRules(config[name], name)) {
+        result[name] = same(name, `${name}_rules`) ? config[name] : joinRules({ base: data[name], rules: data[`${name}_rules`] || [] }, name);
+      }
+      delete result[`${name}_rules`];
+    }
+    result.bar = same('bar') ? config.bar : isObject(data.bar) ? joinBar(data.bar) : data.bar;
+    return Object.fromEntries(Object.entries(result).filter(([, value]) => value !== undefined));
+  }
+
+  set hass(hass) {
+    this.states = hass;
+    if (this.form) {
+      this.form.hass = hass;
+    }
+  }
+
+  setConfig(config) {
+    this.config = config;
+    if (!this.form) {
+      this.form = document.createElement('ha-form');
+      this.form.computeLabel = ({ name, title }) => title || (name.endsWith('_rules') ? LABELS[name.slice(0, -6)] : LABELS[name]) || name;
+      this.form.computeHelper = ({ name }) => HELP[name];
+      this.form.addEventListener('value-changed', (event) => {
+        event.stopPropagation();
+        this.dispatchEvent(new CustomEvent('config-changed', { detail: { config: DomovEditor.fromForm(this.config, event.detail.value) }, bubbles: true, composed: true }));
+      });
+      this.append(this.form);
+    }
+    Object.assign(this.form, { hass: this.states, schema: DomovEditor.schema(this.card, config), data: DomovEditor.toForm(config) });
+  }
+}
+customElements.get('domov-editor') || customElements.define('domov-editor', DomovEditor);
+
+/** Home Assistant loads its form only when some editor needs it. */
+const loadForm = async () => {
+  if (!customElements.get('ha-form')) {
+    await (await window.loadCardHelpers()).createCardElement({ type: 'tile', entity: 'sun.sun' });
+    await (await customElements.whenDefined('hui-tile-card')).getConfigElement();
+  }
+};
+
 const register = (type, card) => {
   if (customElements.get(type)) {
     return;
@@ -2502,22 +2648,9 @@ const register = (type, card) => {
       return card.stub(hass, [...unused, ...all, ...Object.keys(hass.states)]);
     }
 
-    static getConfigForm() {
-      return {
-        schema: card.form(),
-        computeLabel: (field) => field.title || LABELS[field.name] || field.name,
-        computeHelper: (field) => HELP[field.name],
-        assertConfig: (config) => {
-          for (const key of PLAIN) {
-            if (config[key] !== undefined && typeof config[key] !== 'string') {
-              throw new Error(`Pole „${LABELS[key]}“ má víc možností podle stavu, uprav ho v YAML.`);
-            }
-          }
-          if (Array.isArray(config.tap_action)) {
-            throw new Error('Klepnutí má víc možností podle stavu, uprav ho v YAML.');
-          }
-        },
-      };
+    static async getConfigElement() {
+      await loadForm();
+      return Object.assign(document.createElement('domov-editor'), { card });
     }
   });
   (window.customCards ??= []).push({
