@@ -200,13 +200,16 @@ LIMITS = {
     "idle_power": number(0, 5000),
     "idle_seconds": number(0, 3600),
     "pollution_level": number(1, 5, whole=True),
+    "battery_low": number(0, 100),
+    "battery_empty": number(0, 100),
+    "filter_low": number(0, 100),
 }
 
 
 def limits(value: Any) -> dict[str, Any]:
     """Limits that make sense together."""
     result = section(LIMITS)(value)
-    for low, high in (("cold_below", "warm_above"), ("dry_below", "humid_above")):
+    for low, high in (("cold_below", "warm_above"), ("dry_below", "humid_above"), ("battery_empty", "battery_low")):
         if low in result and high in result and result[low] >= result[high]:
             raise vol.Invalid(f"„{low}“ ({result[low]}) musí být méně než „{high}“ ({result[high]})")
     return result

@@ -420,3 +420,16 @@ test('a visit of a camera plays its recording and a running fan has its power bu
   const power = (state) => tile({ type: 'custom:domov-device', entity: 'fan.a' }, { 'fan.a': [state, { supported_features: 1, percentage: 33, percentage_step: 33.33 }] }).model.buttons.map((b) => b.active);
   assert.deepEqual([power('on'), power('off')], [[true, false, false, true], [false, false, false, false]]);
 });
+
+test('a list of batteries and of devices that do not respond', () => {
+  const battery = { device_class: 'battery', unit_of_measurement: '%' };
+  const states = { 'sensor.a': ['56.5', battery], 'sensor.b': ['15', battery], 'sensor.c': ['4', battery], 'light.d': ['unavailable', { friendly_name: 'Stůl' }], 'light.e': ['unavailable', {}] };
+  const extra = { entities: { 'sensor.a': { device_id: 'x' } }, devices: { x: { name_by_user: 'Dětský pokoj Modrý - Senzor otevření', area_id: 'm' } }, areas: { m: { name: 'Modrý' } } };
+  SETTINGS.offline_names = { 'light.e': ['Pergola', 'Pásek'] };
+  const el = tile({ type: 'custom:domov-list', entities: [{ entity: 'sensor.a' }, 'sensor.b', 'sensor.c', 'light.d', 'light.e'] }, states, undefined, extra);
+  assert.deepEqual(el.model.rows.map((row) => [row.place, row.name, row.value, row.color]), [['Modrý', 'Senzor otevření', '57 %', 'grey'], ['', 'sensor.b', '15 %', 'orange'], ['', 'sensor.c', '4 %', 'red'],
+    ['', 'Stůl', 'Nedostupné', 'orange'], ['Pergola', 'Pásek', 'Nedostupné', 'orange']]);
+  assert.deepEqual(el.model.rows.map((row) => row.icon).slice(0, 4), ['mdi:battery-60', 'mdi:battery-20', 'mdi:battery-outline', 'mdi:lightbulb-off-outline']);
+  assert.equal(tile({ type: 'custom:domov-list', entities: [] }, states).model.rows.length, 0);
+  delete SETTINGS.offline_names;
+});

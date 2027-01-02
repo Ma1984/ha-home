@@ -2,7 +2,7 @@
 
 Doplněk pro Home Assistant: hezké dlaždice, které si na stránku dáte sami. Texty jsou jen česky. Obsahuje jen vzhled:
 
-- **18 karet** ve stejném vzhledu (klima, místnost, zařízení, přehrávač, síť…), každá má v editoru jen svoje pole,
+- **19 karet** ve stejném vzhledu (klima, místnost, zařízení, přehrávač, síť…), každá má v editoru jen svoje pole,
 - **motiv Domov** (světlý i tmavý),
 - **soubor `config/domov.yaml`** s velikostmi, barvami a hranicemi společnými pro všechny dlaždice.
 
@@ -181,6 +181,7 @@ Ve výběru karet jsou pod názvem „Domov – …“. Když tam vyberete entit
 | `domov-number` | číslo, které za hranicí zoranžoví nebo zčervená | `entity`, `attribute`, `digits`, `orange_above`, `red_above`, `orange_below`, `red_below` |
 | `domov-fill` | zaplnění s pruhem, nebo víc sloupců (inkoust) | jako `domov-number`, navíc `max`, `value`, `levels` |
 | `domov-graph` | graf za 24 hodin: teplota, vlhkost, kvalita vzduchu nebo jiné číslo | `entity` |
+| `domov-list` | zařízení pod sebou se stavem: baterie, nedostupná zařízení | `entities` |
 | `domov-camera` | obrázek `image` nebo `camera`, návštěva z Frigate | `entity`, `index` |
 | `domov-button` | nízké tlačítko | `entity` nebo `tap_action`, `confirm`, `lock` |
 | `domov-tile` | cokoli, co nemá svou kartu, s vlastním textem a barvou | `entity`, `value`, `label`, `color` |
@@ -188,7 +189,20 @@ Ve výběru karet jsou pod názvem „Domov – …“. Když tam vyberete entit
 `domov-climate` podle `show`: `all` vše v jedné dlaždici · `temperature` · `humidity` · `air` kvalita vzduchu.
 
 `domov-device` podle entity: světlo a zásuvka (klepnutí na ikonu přepíná) · ventilátor nebo čistička s režimy, rychlostmi a otáčením · termostat · sekačka · `binary_sensor` okno, dveře nebo
-únik vody · `input_boolean` režim domu · `weather` venku · `show: offline` zařízení, které neodpovídá.
+únik vody · `input_boolean` režim domu · `weather` venku.
+
+`domov-list` nejlíp funguje v kartě `auto-entities`, která zařízení vybere a seřadí sama. Pět nejslabších baterií:
+
+```yaml
+type: custom:auto-entities
+filter:
+  include: [{domain: sensor, attributes: {device_class: battery}}]
+  exclude: [{state: unavailable}, {state: unknown}]
+sort: {method: state, numeric: true, count: 5}
+card: {type: custom:domov-list}
+```
+
+Od kolika procent je baterie slabá a skoro prázdná, je v `limits: { battery_low: 20, battery_empty: 10 }`, filtr čističky v `filter_low: 25`.
 
 `domov-number` a `domov-fill`: `limit_entity` je jiná entita, podle které se bere barva. `domov-tv`: každý zdroj má `name` a `source`, přepne ho `script` (dostane proměnnou `zdroj`), jinak sama televize.
 
@@ -207,7 +221,7 @@ color:
   - entity: sensor.server_swap
     above: 50
     color: orange
-  - green
+  - grey
 bar: state
 ```
 

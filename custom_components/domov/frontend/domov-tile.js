@@ -12,7 +12,7 @@
  *   humidity: sensor.bedroom_humidity
  */
 
-const VERSION = '1.4.1';
+const VERSION = '1.5.0';
 const BAD = ['unknown', 'unavailable', undefined, null, ''];
 const DAY = 86400000;
 const NBSP = '&nbsp;';
@@ -25,7 +25,7 @@ const DEFAULTS = {
     value_size: 26, unit_size: 18, name_size: 14, strip_size: 12, icon_size: 24, padding: 14, strip_height: 28,
     neutral_strip: 6, warning_strip: 35, warning_background: 18,
   },
-  limits: { temperature_drop: 1, cold_below: 19, warm_above: 26, dry_below: 40, humid_above: 65, corner_humid_above: 90, idle_power: 20, idle_seconds: 75, pollution_level: 3 },
+  limits: { temperature_drop: 1, cold_below: 19, warm_above: 26, dry_below: 40, humid_above: 65, corner_humid_above: 90, idle_power: 20, idle_seconds: 75, pollution_level: 3, battery_low: 20, battery_empty: 10, filter_low: 25 },
   // What a colour does: none, strip (and the icon) or the whole tile. Any other colour is like a strip.
   colors: { grey: 'none', green: 'strip', orange: 'strip', red: 'tile', blue: 'tile', amber: 'tile' },
   // Air: the highest value of the grades 1 to 4, anything above is 5.
@@ -898,7 +898,7 @@ const VIEWS = {
   },
 
   /** Fan or air purifier: modes and speeds as buttons, quality of the air, dust and filter from the sensors of the same device. */
-  fan: ({ r, c }) => {
+  fan: ({ r, c, limits }) => {
     const fan = r.get(c.entity);
     const a = fan?.attributes || {};
     const on = fan?.state === 'on';
@@ -916,7 +916,7 @@ const VIEWS = {
     const word = modes.includes(a.preset_mode) ? escapeHtml(FAN_MODES[a.preset_mode.toLowerCase()] || a.preset_mode) : nearest?.[0] || 'Zapnuto';
     const facts = [
       ...(dust && !isNaN(r.num(dust)) ? [`<div>PM2.5: ${number(r.num(dust))} µg/m³</div>`] : []),
-      ...(filter && !isNaN(r.num(filter)) ? [`<div style="${r.num(filter) < 25 ? 'color: var(--orange-color)' : ''}">Filtr ${number(r.num(filter))} %</div>`] : []),
+      ...(filter && !isNaN(r.num(filter)) ? [`<div style="${r.num(filter) < limits.filter_low ? 'color: var(--orange-color)' : ''}">Filtr ${number(r.num(filter))} %</div>`] : []),
     ];
     return {
       // The corner has room either for the icon or for the numbers.
@@ -1062,20 +1062,32 @@ const VIEWS = {
       label: [escapeHtml(point?.pasmo ?? ''), point?.dbm ? `signál ${number(point.dbm)} dBm` : ''].filter(Boolean).join(' · ') || NBSP, tap_action: go(s.network.pages?.[point?.pres] || s.network.pages?.default || '#') };
   },
 
-  /** Entity that does not respond: room on top, device below. "offline_names" in domov.yaml overrides both. */
-  offline: ({ r, s, c }) => {
-    const entry = r.hass.entities?.[c.entity];
-    const device = r.hass.devices?.[entry?.device_id];
-    const full = device?.name_by_user || device?.name || r.attr(c.entity, 'friendly_name') || c.entity;
-    const parts = full.split(' - ');
-    const area = r.hass.areas?.[entry?.area_id || device?.area_id]?.name;
-    const [place, name] = s.offline_names?.[c.entity] || (parts.length > 1 ? [parts[0], parts.slice(1).join(' ')] : [area || 'Zařízení', full]);
-    const icons = { light: 'lightbulb-off-outline', fan: 'fan-off', switch: 'power-plug-off-outline', media_player: 'speaker-off', camera: 'cctv-off', sensor: 'battery-unknown' };
-    // "Dětský pokoj Modrý" in the area "Modrý" is only "Modrý".
-    const short = area && place.endsWith(area) ? area : place;
-    return { layout: 'offline', name: escapeHtml(short), value: escapeHtml(name.replace(/ baterie$/i, '')),
-      icon: `mdi:${icons[c.entity.split('.')[0]] || 'lan-disconnect'}`, color: 'orange' };
-  },
+  /** Entities in rows: batteries, devices that do not respond. "offline_names" in domov.yaml says a place and a name instead of the ones in Home Assistant. */
+  list: ({ r, s, c, limits }) => ({
+    layout: 'list', tap_action: { action: 'none' },
+    rows: [].concat(c.entities || []).map((item) => {
+      const id = item.entity || item;
+      const entry = r.hass.entities?.[id];
+      const device = r.hass.devices?.[entry?.device_id];
+      const full = device?.name_by_user || device?.name || r.attr(id, 'friendly_name') || id;
+      const [first, ...rest] = full.split(' - ');
+      const area = r.hass.areas?.[entry?.area_id || device?.area_id]?.name;
+      const [place, name] = s.offline_names?.[id] || (rest.length ? [first, rest.join(' ')] : [area || '', full]);
+      const value = r.num(id);
+      const lost = BAD.includes(r.state(id));
+      const battery = deviceClass(r, id) === 'battery';
+      const icons = { light: 'lightbulb-off-outline', fan: 'fan-off', switch: 'power-plug-off-outline', media_player: 'speaker-off', camera: 'cctv-off', sensor: 'battery-unknown' };
+      const level = Math.round(value / 10) * 10;
+      return {
+        entity: id, name: name.replace(/ baterie$/i, ''),
+        // "Dětský pokoj Modrý" in the area "Modrý" is only "Modrý".
+        place: area && place.endsWith(area) ? area : place,
+        icon: lost ? `mdi:${icons[domainOf(id)] || 'lan-disconnect'}` : battery ? `mdi:battery${level > 90 ? '' : level < 10 ? '-outline' : `-${level}`}` : r.attr(id, 'icon') || 'mdi:eye',
+        value: lost ? 'Nedostupné' : isNaN(value) ? r.state(id) : `${number(value)} ${r.attr(id, 'unit_of_measurement') || ''}`.trim(),
+        color: lost ? 'orange' : !battery ? 'grey' : value < limits.battery_empty ? 'red' : value < limits.battery_low ? 'orange' : 'grey',
+      };
+    }),
+  }),
 
   media: ({ r, c }) => {
     const player = r.get(c.entity);
@@ -1180,8 +1192,8 @@ const KINDS = {
   room: () => 'room',
   graph: () => 'graph',
   house: (c) => oneOf(c.show ?? 'temperature', HOUSE_SHOWS).view,
-  device: (c) => (c.show !== undefined ? oneOf(c.show, { offline: 'offline' })
-    : { light: 'light', switch: 'light', input_boolean: 'mode', weather: 'weather', binary_sensor: 'contact', fan: 'fan', lawn_mower: 'mower', climate: 'thermostat' }[domainOf(c.entity || '')] || 'tile'),
+  device: (c) => ({ light: 'light', switch: 'light', input_boolean: 'mode', weather: 'weather', binary_sensor: 'contact', fan: 'fan', lawn_mower: 'mower', climate: 'thermostat' }[domainOf(c.entity || '')] || 'tile'),
+  list: () => 'list',
   socket: () => 'socket',
   appliance: () => 'appliance',
   button: () => 'button',
@@ -1218,7 +1230,7 @@ const trackerOf = (hass, entityId) => {
 /** Icons for entities without their own. */
 const ICONS = { light: 'mdi:lightbulb', switch: 'mdi:power-socket-eu', input_boolean: 'mdi:toggle-switch-outline', script: 'mdi:play', button: 'mdi:gesture-tap', scene: 'mdi:palette', fan: 'mdi:fan', climate: 'mdi:thermostat' };
 
-const SIZES = { room: [6, 1], house_lights: [6, 1], house_media: [6, 1], house_dehumidifiers: [6, 1], fan: [12, 2], mower: [12, 2], thermostat: [12, 2], socket: [12, 2], tv: [12, 'auto'], appliance: [12, 2], media: [12, 3], volume: [12, 2], levels: [12, 3], fill: [6, 2], number: [6, 2], button: [12, 1], link: [12, 2], visit: [6, 'auto'], network_device: [6, 'auto'], offline: [6, 'auto'], unknown_devices: [12, 'auto'] };
+const SIZES = { room: [6, 1], house_lights: [6, 1], house_media: [6, 1], house_dehumidifiers: [6, 1], fan: [12, 2], mower: [12, 2], thermostat: [12, 2], socket: [12, 2], tv: [12, 'auto'], appliance: [12, 2], media: [12, 3], volume: [12, 2], levels: [12, 3], fill: [6, 2], number: [6, 2], button: [12, 1], link: [12, 2], visit: [6, 'auto'], network_device: [6, 'auto'], list: [12, 'auto'], unknown_devices: [12, 'auto'] };
 
 const css = `
   :host { display: block; height: 100%; }
@@ -1304,8 +1316,13 @@ const css = `
   ha-card.device .name div { font-size: 13px; font-weight: 400; color: var(--secondary-text-color); }
   .lines { margin-top: auto; padding: 0 var(--pad); font-size: 11px; line-height: 15px; color: var(--secondary-text-color); white-space: nowrap; }
   .lines div:first-child { font-size: 13px; line-height: 18px; color: var(--primary-text-color); }
-  ha-card.offline { height: 88px; padding: 6px 0; }
-  ha-card.offline .value { font-size: 22px; line-height: 1.1; }
+  ha-card.list { height: auto; padding: 6px 0; }
+  .item { display: flex; align-items: center; gap: 14px; min-height: 48px; padding: 0 var(--pad); cursor: pointer; }
+  .item ha-icon { --mdc-icon-size: var(--icon-size); display: flex; flex: none; }
+  .item > div { flex: 1; min-width: 0; font-size: var(--name-size); font-weight: 500; line-height: 18px; }
+  .item > div > div { font-size: 12px; font-weight: 400; line-height: 15px; color: var(--secondary-text-color); }
+  .item div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .item span { font-size: var(--name-size); white-space: nowrap; }
   .levels { flex: 1; display: flex; align-items: flex-end; gap: 10px; padding: 0 var(--pad) 10px; }
   .levels > div { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; color: var(--secondary-text-color); }
   .levels b { font-size: 18px; font-weight: 500; color: var(--primary-text-color); }
@@ -1537,8 +1554,8 @@ class DomovTile extends HTMLElement {
     const side = m.side ? `<div class="side">${m.side}</div>` : '';
     const long = !side && !m.wrap && this.size().columns < 12 && `${m.value ?? ''}${m.unit || ''}`.replace(/<[^>]*>|&nbsp;/g, '').length > 10;
     const body = `<div class="body${side ? ' two' : ''}"><div class="value ${m.wrap ? 'wrap' : ''}${long ? 'long' : ''}">${m.value ?? ''}${unit}</div>${side}${inline}</div>`;
-    if (m.layout === 'offline') {
-      return `${open('offline')}${head}${body}</ha-card>`;
+    if (m.layout === 'list') {
+      return `${open('list')}${m.rows.map((row, i) => `<div class="item" data-row="${i}" role="button" tabindex="0">${icon(row.icon, `var(--${look(row.color) === 'none' ? 'secondary-text' : row.color}-color)`)}<div>${escapeHtml(row.name)}<div>${escapeHtml(row.place)}</div></div><span>${escapeHtml(row.value)}</span></div>`).join('')}</ha-card>`;
     }
     if (m.layout === 'levels') {
       return `${open('')}${head}<div class="levels">${m.levels.map((i) => `<div><b>${isNaN(i.value) ? '?' : `${Math.round(i.value)} %`}</b><div class="tank"><div style="height:${isNaN(i.value) ? 0 : Math.max(0, Math.min(100, i.value))}%;background:${escapeHtml(i.color)}"></div></div>${escapeHtml(i.name)}</div>`).join('')}</div></ha-card>`;
@@ -1672,6 +1689,7 @@ class DomovTile extends HTMLElement {
       }
     });
     on('[data-icon]', () => this.run(this.model.icon_tap_action, this.model.restricted));
+    on('[data-row]', (node) => this.run(more(this.model.rows[node.dataset.row].entity)));
     on('[data-person]', (node) => this.run(more(this.model.people[node.dataset.person].entity)));
     on('[data-save]', () => this.saveName());
     on('.naming', () => {});
@@ -1813,13 +1831,18 @@ const CARDS = {
   },
   'domov-device': {
     kind: 'device', name: 'Zařízení', description: 'Světlo, okno, dveře, únik vody, čistička, ventilátor, termostat, sekačka, režim domu nebo počasí. Stačí vybrat zařízení, vzhled se pozná sám.',
-    fields: ['entity', 'show', 'place', 'slider', 'door', 'air_quality'],
+    fields: ['entity', 'place', 'slider', 'door', 'air_quality'],
     form: () => [entity('entity', ['light', 'switch', 'binary_sensor', 'fan', 'climate', 'lawn_mower', 'input_boolean', 'weather']), NAMING, text('place'), TAP],
     stub: (hass, all) => ({ entity: all.find((id) => id.startsWith('light.')) || all.find((id) => id.startsWith('switch.')) }),
     suggest: (hass, id) => {
       const known = ['light', 'switch', 'weather', 'input_boolean', 'fan', 'climate', 'lawn_mower'].includes(domainOf(id)) || (domainOf(id) === 'binary_sensor' && ['moisture', 'door', 'window', 'opening'].includes(hass.states[id]?.attributes.device_class));
       return known ? [{ config: { entity: id } }] : null;
     },
+  },
+  'domov-list': {
+    kind: 'list', name: 'Seznam zařízení', description: 'Zařízení pod sebou se stavem, třeba baterie nebo nedostupná zařízení. Hodí se do karty auto-entities, která je vybere a seřadí sama.', fields: ['entities'],
+    form: () => [many('entities')],
+    stub: (hass, all) => ({ entities: all.filter((id) => hass.states[id]?.attributes.device_class === 'battery').slice(0, 5) }),
   },
   'domov-socket': {
     kind: 'socket', name: 'Zásuvka s odpočtem', description: 'Odvlhčovač, sušák nebo jiný spotřebič v zásuvce, který se má po čase vypnout. Odpočet drží časovač v Home Assistantu.',
@@ -2063,7 +2086,7 @@ class Check {
         const { needs } = CLIMATE_SHOWS[c.show ?? 'all'];
         return c[needs] ? '' : `Vyber: ${LABELS[needs].toLowerCase()}`;
       }
-      case 'room': return '';
+      case 'room': case 'list': return '';
       case 'house': return c.entities?.length ? '' : 'Vyber zařízení';
       case 'person': return c.people?.length ? '' : 'Přidej lidi';
       case 'button': return c.entity || c.tap_action ? '' : 'Vyber entitu nebo akci';
@@ -2387,7 +2410,7 @@ const BUTTON_DOMAINS = ['script', 'button', 'input_button', 'scene', 'switch', '
 const NETWORK_ENTITY = /^(device_tracker\..+|sensor\..+_uzel)$/;
 const contentField = (check, value, where) => check.content(value, where);
 const entityField = (...domains) => (check, value, where) => check.entity(value, where, ...domains);
-const entitiesField = (...domains) => (check, value, where) => [].concat(value).forEach((id, i) => check.entity(id, `${where}, ${i + 1}.`, ...domains));
+const entitiesField = (...domains) => (check, value, where) => [].concat(value).forEach((item, i) => check.entity(item?.entity ?? item, `${where}, ${i + 1}.`, ...domains));
 const numberField = (...range) => (check, value, where) => check.number(value, where, ...range);
 const optionField = (...options) => (check, value, where) => check.known(value, options, where);
 const yesNoField = (check, value, where) => check.yesNo(value, where);
@@ -2413,7 +2436,7 @@ const FIELDS = {
   steam: (check, value, where) => (check.card.kind === 'climate' ? yesNoField : entitiesField('sensor'))(check, value, where),
   key: wordField, confirm: wordField, restricted_message: wordField,
   show: (check, value, where) => {
-    const options = { climate: Object.keys(CLIMATE_SHOWS), house: Object.keys(HOUSE_SHOWS), device: ['offline'], media: ['player', 'volume'] }[check.card.kind];
+    const options = { climate: Object.keys(CLIMATE_SHOWS), house: Object.keys(HOUSE_SHOWS), media: ['player', 'volume'] }[check.card.kind];
     [].concat(value).forEach((item) => check.known(item, options, where));
     KINDS[check.card.kind](check.config);
   },
