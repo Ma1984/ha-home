@@ -220,6 +220,22 @@ def air_limits(value: Any) -> list[Any]:
     return result
 
 
+def grade_colors(value: Any) -> list[Any]:
+    """Colours of the grades 1 to 5."""
+    result = list_of(one_of(*COLORS))(value)
+    if len(result) != 5:
+        raise vol.Invalid("čekám pět barev pro známky 1 až 5")
+    return result
+
+
+def graph_range(value: Any) -> list[Any]:
+    """The lowest and the highest value that a graph always shows."""
+    result = pair(number(-1000, 100000), number(-1000, 100000), "[nejmíň, nejvíc]")(value)
+    if result[0] >= result[1]:
+        raise vol.Invalid("první číslo musí být menší než druhé")
+    return result
+
+
 def comfort_limits(value: Any) -> list[Any]:
     """Too cold below, cold below, warm above, too warm above."""
     result = list_of(number(-20, 50))(value)
@@ -246,7 +262,9 @@ SETTINGS = section(
             }
         ),
         "limits": limits,
-        "air": section(dict.fromkeys(("voc_ppb", "voc_ug", "pm25", "pm10", "co2", "aqi"), air_limits)),
+        "colors": table(one_of(*COLORS), one_of("none", "strip", "tile")),
+        "air": section({**dict.fromkeys(("voc_ppb", "voc_ug", "pm25", "pm10", "co2", "aqi"), air_limits), "colors": grade_colors}),
+        "graphs": section(dict.fromkeys(("temperature", "humidity", "air"), section({"color": matching(re.compile(r"^#[0-9a-fA-F]{6}$"), "není barva, správně je třeba '#ff9800' i s uvozovkami"), "range": graph_range}))),
         "comfort": section({"heating": comfort_limits, "rest": comfort_limits}, "heating"),
         "access": section({"users": list_of(matching(USER, "není ID uživatele. Je to 32 znaků z Nastavení → Osoby → Uživatelé")), "message": text}),
         "sources": section({"outdoor_air": entity("sensor"), "camera_visits": entity("sensor"), "weather": entity("weather"), "heating_season": entity("input_boolean", "binary_sensor", "switch")}),

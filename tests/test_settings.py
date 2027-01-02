@@ -65,6 +65,11 @@ def test_save_keeps_backup(tmp_path: Path) -> None:
         ("network:\n  rename:\n    - ['([', x]\n", "regulární výraz"),
         ("theme:\n  dark:\n    --card-background-color: red\n", "bez „--“"),
         ("air:\n  co2: [800, 1000, 1400]", "čekám čtyři čísla"),
+        ("air:\n  colors: [green, red]", "pět barev"),
+        ("colors:\n  orange: dlazdice", "none, strip, tile"),
+        ("colors:\n  oragne: tile", "nemá to být „orange“"),
+        ("graphs:\n  humidity:\n    range: [75, 55]", "menší než druhé"),
+        ("graphs:\n  air:\n    color: modrá", "není barva"),
         ("air:\n  pm25: [25, 20, 10, 50]", "od nejnižšího"),
     ],
 )

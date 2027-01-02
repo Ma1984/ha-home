@@ -23,6 +23,8 @@ Domácnost na obrázcích je vymyšlená.
 | Chci změnit | Kde |
 |---|---|
 | velikost písma, sílu barev, výšku pruhu | `tiles:` v `domov.yaml` |
+| co která barva podbarví | `colors:` v `domov.yaml` |
+| barvu a rozsah grafů | `graphs:` v `domov.yaml`, třeba `humidity: { color: '#2196f3', range: [55, 75] }` |
 | čidlo, které jsem vyměnil, novou lampu, celou stránku | v dashboardu, tužkou a „+“ |
 | po jaké době se zásuvka sama vypne | v časovači v HA |
 | od kdy se upozorňuje | `limits:`, `comfort:` a `air:` v `domov.yaml` |
@@ -94,7 +96,7 @@ Kde se vaří nebo sprchuje, zapněte v kartě „Vaří se tu nebo sprchuje“,
 Vlhkost v rohu je odhad: roh obvodové zdi má teplotu venku + 70 % rozdílu dovnitř. „Vyvětrej“ se píše, jen když je venku aspoň o 1 g/m³ vody méně než
 v pokoji, jinak „Odvlhči“. Bez `weather` rozhoduje jen vlhkost v pokoji.
 
-**Kvalita vzduchu** má známky 1 až 5, upozorňuje se od trojky (`limits: { pollution_level: 3 }`). Barva znamená všude totéž: 1 a 2 zelená, 3 oranžová, 4 a 5 červená.
+**Kvalita vzduchu** má známky 1 až 5, upozorňuje se od trojky (`limits: { pollution_level: 3 }`). Známka má všude stejnou barvu.
 Čísla jsou nejvyšší hodnoty pro známku 1, 2, 3 a 4, nad nimi je 5. Bez nich platí tyhle:
 
 ```yaml
@@ -105,6 +107,7 @@ air:
   pm10: [20, 40, 50, 100]             # prach PM10 v µg/m³
   co2: [800, 1000, 1400, 2000]        # ppm
   aqi: [50, 100, 150, 200]            # vzduch venku, americký index
+  colors: [green, green, orange, red, red]   # barvy známek 1 až 5
 ```
 
 Další nepovinné `sources`: `outdoor_air` (senzor s americkým indexem AQI) ukáže u počasí kvalitu vzduchu venku, `camera_visits` (atribut `navstevy`: seznam `id`, `od`, `do`
@@ -247,16 +250,17 @@ label:
 Podmínky: `state`, `not`, `above`, `below`, `starts`, `contains`, `known` (true/false), `older_than_days`. Bez `entity` se týkají entity dlaždice; `entity` může
 být i atribut, výpočet nebo seznam entit, z nichž stačí jedna. Další podmínky, které musí platit zároveň, patří pod `if`. Výsledek je v `text`, `icon` nebo `color`.
 
-Barvy mají jedno pravidlo pro všechny dlaždice, co napíšete do `color`, to je vidět:
+Barvy mají jedno pravidlo pro všechny dlaždice a je v `domov.yaml`. `none` nebarví nic, `strip` pruh a ikonu, `tile` i celou dlaždici:
 
-| Barva | Kdy | Pruh a ikona | Celá dlaždice |
-|---|---|---|---|
-| `grey` | klid, nic zvláštního | ne | ne |
-| `green` | dobrá známka: vzduch, doprava, levná elektřina | ano | ne |
-| `orange` | podívejte se na to | ano | ne |
-| `red` | nefunguje nebo je to špatné | ano | ano |
-| `blue` | běží nebo hraje | ano | ano |
-| `amber` | svítí | ano | ano |
+```yaml
+colors:
+  grey: none      # klid
+  green: strip    # dobré: známka vzduchu, doprava, levná elektřina
+  orange: strip   # podívejte se na to
+  red: tile       # nefunguje nebo je to špatné
+  blue: tile      # běží nebo hraje
+  amber: tile     # svítí
+```
 
 Barva bez známé hodnoty je šedá. `strip: warning` ukáže pruh jen při upozornění, `strip: none` nikdy.
 

@@ -81,7 +81,8 @@ test('air is graded from the sensor alone', () => {
   const grades = ['30', '100', '300', '700', '3000'].map((value) => of(value, 'volatile_organic_compounds_parts'));
   assert.deepEqual(grades.map((m) => [m.badge.number, m.color]), [[1, 'green'], [2, 'green'], [3, 'orange'], [4, 'red'], [5, 'red']]);
   assert.ok(grades.every((m) => m.badge.color === m.color));
-  SETTINGS.air = { voc_ppb: [10, 20, 29, 40] };
+  SETTINGS.air = { voc_ppb: [10, 20, 29, 40], colors: ['grey', 'grey', 'orange', 'purple', 'red'] };
+  assert.equal(of('30', 'volatile_organic_compounds_parts').color, 'purple');
   assert.equal(of('30', 'volatile_organic_compounds_parts').value, 'Špatná');
   assert.equal(of('900', 'carbon_dioxide').value, 'Dobrá');
   delete SETTINGS.air;
@@ -138,6 +139,9 @@ test('a colour looks the same in every tile', () => {
   };
   assert.deepEqual(['grey', 'green', 'orange'].map(look), [[false, false, true], [false, true, false], [false, true, false]]);
   assert.deepEqual(['red', 'blue', 'amber'].map(look), Array(3).fill([true, true, false]));
+  SETTINGS.colors = { orange: 'tile', blue: 'strip', green: 'none' };
+  assert.deepEqual(['orange', 'blue', 'green', 'red'].map(look), [[true, true, false], [false, true, false], [false, false, true], [true, true, false]]);
+  delete SETTINGS.colors;
 });
 
 test('a device is recognised by its entity', () => {

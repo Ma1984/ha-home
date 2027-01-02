@@ -12,7 +12,7 @@
  *   humidity: sensor.bedroom_humidity
  */
 
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const BAD = ['unknown', 'unavailable', undefined, null, ''];
 const DAY = 86400000;
 const NBSP = '&nbsp;';
@@ -26,8 +26,11 @@ const DEFAULTS = {
     neutral_strip: 6, warning_strip: 35, warning_background: 18,
   },
   limits: { temperature_drop: 1, cold_below: 19, warm_above: 26, dry_below: 40, humid_above: 65, corner_humid_above: 90, idle_power: 20, idle_seconds: 75, pollution_level: 3 },
+  // What a colour does: none, strip (and the icon) or the whole tile. Any other colour is like a strip.
+  colors: { grey: 'none', green: 'strip', orange: 'strip', red: 'tile', blue: 'tile', amber: 'tile' },
   // Air: the highest value of the grades 1 to 4, anything above is 5.
-  air: { voc_ppb: [65, 220, 660, 2200], voc_ug: [300, 1000, 3000, 10000], pm25: [10, 20, 25, 50], pm10: [20, 40, 50, 100], co2: [800, 1000, 1400, 2000], aqi: [50, 100, 150, 200] },
+  air: { voc_ppb: [65, 220, 660, 2200], voc_ug: [300, 1000, 3000, 10000], pm25: [10, 20, 25, 50], pm10: [20, 40, 50, 100], co2: [800, 1000, 1400, 2000], aqi: [50, 100, 150, 200], colors: ['green', 'green', 'orange', 'red', 'red'] },
+  graphs: { temperature: { color: '#ff9800', range: [19, 23] }, humidity: { color: '#2196f3', range: [55, 75] }, air: { color: '#26a69a' } },
   access: { users: [], message: 'Tohle může jen správce.' },
   sources: {},
   network: {},
@@ -496,16 +499,15 @@ const trendText = (perHour) => {
 
 // ----------------------------------------------------------------------------------------------------------------- climate
 
-/** The only rule for colours: every colour but grey is in the strip and in the icon, these three are in the whole tile. */
-const WHOLE_TILE = ['red', 'blue', 'amber'];
-const isColoured = (color) => !!color && color !== 'grey';
+/** The only rule for colours, the same for every tile: "none", "strip" (with the icon) or the whole "tile". */
+const look = (color) => (color ? store.data.colors[color] || 'strip' : 'none');
 const HOUSE_ROW = { layout: 'row', room: true };
 const deviceClass = (r, id) => r.attr(id, 'device_class');
 const isOpen = (r, ids) => (ids || []).find((id) => r.is(id, 'on'));
 const openText = (r, id) => (deviceClass(r, id) === 'door' ? 'Dveře otevřené' : 'Okno otevřené');
 
-/** A grade has the same colour everywhere: 1 and 2 are good, 3 needs attention, 4 and 5 are bad. */
-const GRADES = ['grey', 'green', 'green', 'orange', 'red', 'red'];
+/** A grade of the air has the same colour everywhere, 0 is unknown. */
+const gradeColor = (level) => (level ? store.data.air.colors[level - 1] : 'grey');
 /** What a sensor of pollution measures and which limits in the settings it has. */
 const POLLUTIONS = [
   { what: 'VOC', classes: ['volatile_organic_compounds_parts'], limits: 'voc_ppb' }, { what: 'VOC', classes: ['volatile_organic_compounds'], limits: 'voc_ug' },
@@ -523,7 +525,7 @@ const pollution = (r, id) => {
   const value = r.num(id);
   const { what, limits } = POLLUTIONS.find(({ classes }) => classes.includes(deviceClass(r, id))) || POLLUTIONS[0];
   const level = grade(value, limits);
-  return { level, what, word: level ? POLLUTION_WORDS[level] : 'Nedostupné', color: GRADES[level], text: level ? `${what} ${number(value)} ${r.attr(id, 'unit_of_measurement') || ''}`.trim() : '' };
+  return { level, what, word: level ? POLLUTION_WORDS[level] : 'Nedostupné', color: gradeColor(level), text: level ? `${what} ${number(value)} ${r.attr(id, 'unit_of_measurement') || ''}`.trim() : '' };
 };
 
 /** Grams of water in a cubic metre of air. */
@@ -784,7 +786,7 @@ const VIEWS = {
     const wet = h.some((humidity) => dampness(r, { humidity, temperature: t.find((id) => device(id) && device(id) === device(humidity)), steam: (c.steam || []).includes(humidity) }, limits).wet);
     const dirt = Math.max(0, ...of(...POLLUTION_CLASSES).map((id) => pollution(r, id).level));
     return { name: 'Doma', icon: 'mdi:home-thermometer-outline', value: range(t, 1) ? `<span style="font-size: .84em; white-space: nowrap">${range(t, 1)}°</span>` : '?', label: range(h, 0) ? `Vlhkost ${range(h, 0)} %` : NBSP,
-      color: level > 1 ? 'red' : dirt >= limits.pollution_level ? GRADES[dirt] : wet ? 'orange' : 'grey' };
+      color: level > 1 ? 'red' : dirt >= limits.pollution_level ? gradeColor(dirt) : wet ? 'orange' : 'grey' };
   },
 
   weather: ({ r, s, c, limits }) => {
@@ -797,7 +799,7 @@ const VIEWS = {
     return {
       name: 'Venku', icon: `mdi:${icons[weather?.state] || `weather-${weather?.state}`}`, value: t == null ? '?' : Math.round(t), unit: '°C',
       side: h == null ? '' : `${Math.round(h)} %`, label: !source ? CONDITION_NAMES[weather?.state] || NBSP : !level ? 'Bez údajů' : warn ? 'Znečištěný vzduch' : 'Čistý vzduch',
-      color: warn ? GRADES[level] : 'grey', badge: level ? { number: level, color: GRADES[level] } : null,
+      color: warn ? gradeColor(level) : 'grey', badge: level ? { number: level, color: gradeColor(level) } : null,
       icon_color: { sunny: 'amber', partlycloudy: 'amber', 'clear-night': 'indigo', cloudy: 'blue-grey', fog: 'blue-grey' }[weather?.state] || 'blue',
     };
   },
@@ -1505,9 +1507,9 @@ class DomovTile extends HTMLElement {
   render(m) {
     const t = store.data.tiles;
     const size = `--pad:${t.padding}px;--value-size:${t.value_size}px;--unit-size:${t.unit_size}px;--name-size:${t.name_size}px;--strip-size:${t.strip_size}px;--icon-size:${t.icon_size}px;--strip-height:${t.strip_height}px;`;
-    const coloured = isColoured(m.color);
+    const coloured = look(m.color) !== 'none';
     // A low tile of a room shows its colour only in the icon, a device in the network has no strip that could show it.
-    const tinted = !m.room && (WHOLE_TILE.includes(m.color) || (m.layout === 'device' && coloured));
+    const tinted = !m.room && (look(m.color) === 'tile' || (m.layout === 'device' && coloured));
     const background = tinted ? `background-color:${mix(m.color, t.warning_background, 'var(--card-background-color)')};` : '';
     const iconColor = m.icon_color || coloured ? `var(--${m.icon_color || m.color}-color)` : 'var(--secondary-text-color)';
     const clickable = m.tap_action?.action !== 'none';
@@ -1559,7 +1561,7 @@ class DomovTile extends HTMLElement {
   }
 
   strip(m, t, locked = '') {
-    const coloured = isColoured(m.color);
+    const coloured = look(m.color) !== 'none';
     let label = m.label;
     if (coloured && m.warning_text !== undefined) {
       label = m.warning_text;
@@ -2509,11 +2511,11 @@ const deviceName = (hass, id) => {
 // ------------------------------------------------------------------------------------------------------------------- graph
 
 /** Smooth graph of the last day. It is drawn by apexcharts-card when it is installed, otherwise by the history graph of Home Assistant. */
-const GRAPH_STYLES = { temperature: { title: 'Teplota', color: '#ff9800', range: [19, 23], digits: 1 }, humidity: { title: 'Vlhkost', color: '#2196f3', range: [55, 75], digits: 0 } };
 /** Air starts at zero and reaches at least the end of the second grade, so that clean air stays at the bottom. */
 const graphStyle = (kind) => {
-  const air = POLLUTIONS.find(({ classes }) => classes.includes(kind));
-  return air ? { title: 'Kvalita vzduchu', color: '#26a69a', range: [0, store.data.air[air.limits][1]], digits: 0 } : GRAPH_STYLES[kind] || {};
+  const { graphs, air } = store.data;
+  const dirt = POLLUTIONS.find(({ classes }) => classes.includes(kind));
+  return dirt ? { title: 'Kvalita vzduchu', range: [0, air[dirt.limits][1]], ...graphs.air } : { temperature: { title: 'Teplota', digits: 1, ...graphs.temperature }, humidity: { title: 'Vlhkost', ...graphs.humidity } }[kind] || {};
 };
 const graphConfig = (hass, { entity: id, name, hours = 24 }) => {
   const { device_class: kind, friendly_name: full = id } = hass.states[id]?.attributes || {};
