@@ -12,7 +12,7 @@
  *   humidity: sensor.bedroom_humidity
  */
 
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 const BAD = ['unknown', 'unavailable', undefined, null, ''];
 const DAY = 86400000;
 const NBSP = '&nbsp;';
@@ -729,7 +729,8 @@ const VIEWS = {
   /** Air quality in words, the strip has the measured value. */
   air: ({ r, c, limits }) => {
     const { level, word, color, text, what } = pollution(r, c.pollution);
-    return { entity: c.pollution, name: 'Kvalita vzduchu', icon: 'mdi:air-filter', value: word, color, accent: POLLUTION_LEVELS.slice(1).map(([, name]) => name), tint: level > 3, badge: level ? { number: level, color } : null, label: !text ? NBSP : level >= limits.pollution_level && what !== 'Prach' ? `Vyvětrej: ${what} ${number(r.num(c.pollution))}` : text };
+    const tint = level >= Number(c.tint_from ?? 3);
+    return { entity: c.pollution, name: 'Kvalita vzduchu', icon: 'mdi:air-filter', value: word, color, accent: POLLUTION_LEVELS.slice(1).map(([, name]) => name), tint, never_tint: !tint, badge: level ? { number: level, color } : null, label: !text ? NBSP : level >= limits.pollution_level && what !== 'Prach' ? `Vyvětrej: ${what} ${number(r.num(c.pollution))}` : text };
   },
 
   /** What is going on in a room, from the devices chosen in the card. */
@@ -1781,6 +1782,8 @@ const MEASURED = ['temperature', 'humidity', ...POLLUTION_CLASSES];
 /** Timer of a socket: switch.dryer has timer.dryer, when the card does not say otherwise. */
 const timerOf = (c) => c.timer || `timer.${String(c.entity).split('.')[1]}`;
 
+/** From which air grade the whole tile is coloured, Number('never') is never reached. */
+const TINT_FROM = { 1: 'Vždy', 2: 'Od známky 2', 3: 'Od známky 3', 4: 'Od známky 4', 5: 'Jen známka 5', never: 'Nikdy' };
 const LIMIT_FIELDS = ['orange_above', 'red_above', 'orange_below', 'red_below'];
 const limit = (name) => ({ name, selector: { number: { mode: 'box', step: 'any' } } });
 const limits = () => [pair(limit('orange_above'), limit('red_above')), pair(limit('orange_below'), limit('red_below'))];
@@ -1797,9 +1800,9 @@ const GRAPH = {
 
 const CARDS = {
   'domov-climate': {
-    kind: 'climate', name: 'Teplota, vlhkost a vzduch', description: 'Teplota, vlhkost a kvalita vzduchu v místnosti s radou, kdy vyvětrat.', fields: ['temperature', 'humidity', 'pollution', 'opening', 'show', 'steam'],
+    kind: 'climate', name: 'Teplota, vlhkost a vzduch', description: 'Teplota, vlhkost a kvalita vzduchu v místnosti s radou, kdy vyvětrat.', fields: ['temperature', 'humidity', 'pollution', 'opening', 'show', 'tint_from', 'steam'],
     form: () => [measuring('temperature', 'temperature'), measuring('humidity', 'humidity'), measuring('pollution', ...POLLUTION_CLASSES), many('opening', 'binary_sensor'), NAMING,
-      select('show', Object.fromEntries(Object.entries(CLIMATE_SHOWS).map(([key, show]) => [key, show.label]))), flag('steam'), TAP],
+      select('show', Object.fromEntries(Object.entries(CLIMATE_SHOWS).map(([key, show]) => [key, show.label]))), select('tint_from', TINT_FROM, only('show', 'air')), flag('steam'), TAP],
     stub: (hass, all) => climateOf(hass, all.find((id) => id.startsWith('sensor.') && hass.states[id]?.attributes.device_class === 'temperature') || ''),
     suggest: (hass, id) => {
       const found = climateOf(hass, id);
@@ -1926,14 +1929,14 @@ const CARDS = {
 };
 
 const LABELS = {
-  temperature: 'Teplota', humidity: 'Vlhkost', pollution: 'Znečištění vzduchu', opening: 'Okna a dveře', steam: 'Vaří se tu nebo sprchuje', entities: 'Zařízení', minutes: 'Tlačítka s minutami', connected: 'Spotřebič je připojený', empty_water: 'Má nádobu na vodu', show: 'Co ukázat', entity: 'Entita', name: 'Název', icon: 'Ikona', place: 'Místo', value: 'Hodnota', unit: 'Jednotka (malá)', label: 'Text v pruhu', color: 'Barva', bar: 'Naplnění pruhu', strip: 'Pruh',
+  temperature: 'Teplota', humidity: 'Vlhkost', pollution: 'Znečištění vzduchu', opening: 'Okna a dveře', steam: 'Vaří se tu nebo sprchuje', entities: 'Zařízení', minutes: 'Tlačítka s minutami', connected: 'Spotřebič je připojený', empty_water: 'Má nádobu na vodu', show: 'Co ukázat', tint_from: 'Podbarvit celou dlaždici', entity: 'Entita', name: 'Název', icon: 'Ikona', place: 'Místo', value: 'Hodnota', unit: 'Jednotka (malá)', label: 'Text v pruhu', color: 'Barva', bar: 'Naplnění pruhu', strip: 'Pruh',
   tap_action: 'Po klepnutí', confirm: 'Zeptat se před provedením', lock: 'Jen pro správce a vybrané', volume: 'Přidat hlasitost', max: 'Nejvíc', power: 'Senzor příkonu',
   phase: 'Fáze cyklu', end: 'Konec', program: 'Program', last: 'Naposledy skončila', clients: 'Počet zařízení', optional: 'Smí být vypnutý', script: 'Skript', link: 'Senzor s propojením bodů',
   timer: 'Časovač', appliances: 'Spotřebiče v zásuvkách', sources: 'Tlačítka zdrojů', channels: 'Seznam kanálů', attribute: 'Atribut místo stavu', digits: 'Desetinná místa', levels: 'Víc sloupců',
   orange_above: 'Oranžová nad', red_above: 'Červená nad', orange_below: 'Oranžová pod', red_below: 'Červená pod', limit_entity: 'Meze hlídají jinou entitu', hours: 'Kolik hodin', key: 'Klíč bodu v senzoru', people: 'Lidé', index: 'Kolikátá návštěva',
 };
 const HELP = {
-  pollution: 'Senzor VOC, prachu nebo CO₂. Co měří, se pozná samo.', opening: 'Když je otevřeno, dlaždice to napíše.', steam: 'Počítá se nejnižší vlhkost za hodinu, aby pára nehlásila vlhko.', value: 'Třeba {} pro stav, {sensor.x|1} pro číslo na jedno desetinné místo.', label: 'Stejný zápis jako u hodnoty.', color: 'Název barvy, nebo pravidla. První, které platí, vyhraje.',
+  pollution: 'Senzor VOC, prachu nebo CO₂. Co měří, se pozná samo.', opening: 'Když je otevřeno, dlaždice to napíše.', tint_from: 'Prázdné = od známky 3.', steam: 'Počítá se nejnižší vlhkost za hodinu, aby pára nehlásila vlhko.', value: 'Třeba {} pro stav, {sensor.x|1} pro číslo na jedno desetinné místo.', label: 'Stejný zápis jako u hodnoty.', color: 'Název barvy, nebo pravidla. První, které platí, vyhraje.',
   bar: 'Entita s procenty, nebo {entity, max}.', confirm: 'Text otázky. Prázdné = neptat se.', people: 'Seznam: entity, name, place.', timer: 'Prázdné = stejný název jako zásuvka.', appliances: 'Zásuvky, které nejsou světlo: odvlhčovač, sušák…', script: 'U televize přepne zdroj, u sítě uloží jméno.',
   channels: 'Položky „12 · ČT1“. Šipky přepínají kanál.', max: 'U hlasitosti nejvyšší hodnota, u zaplnění plný stav (prázdné = procenta).', levels: 'Místo jednoho pruhu, třeba barvy v tiskárně.',
 };
@@ -2416,6 +2419,7 @@ const FIELDS = {
     isEmpty(item.script) || check.entity(item.script, at, 'script');
   }),
   temperature: entityField('sensor', 'input_number', 'number'), humidity: entityField('sensor', 'input_number', 'number'), pollution: entityField('sensor'), opening: entitiesField('binary_sensor', 'input_boolean'), entities: entitiesField(),
+  tint_from: (check, value, where) => check.known(String(value), Object.keys(TINT_FROM), where),
   steam: (check, value, where) => (check.card.kind === 'climate' ? yesNoField : entitiesField('sensor'))(check, value, where),
   key: wordField, confirm: wordField, restricted_message: wordField,
   show: (check, value, where) => {

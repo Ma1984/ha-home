@@ -74,13 +74,15 @@ test('climate of a room from the sensors chosen in the card', () => {
 });
 
 test('air is graded from the sensor alone', () => {
-  const of = (value, name, show = 'air') => tile({ ...CLIMATE, pollution: 'sensor.air', show }, { ...INSIDE, 'sensor.h': '50', 'sensor.air': [value, { device_class: name, unit_of_measurement: 'x' }] }).model;
+  const of = (value, name, show = 'air', more = {}) => tile({ ...CLIMATE, pollution: 'sensor.air', show, ...more }, { ...INSIDE, 'sensor.h': '50', 'sensor.air': [value, { device_class: name, unit_of_measurement: 'x' }] }).model;
   assert.deepEqual([of('4', 'pm25').value, of('4', 'pm25').label], ['Výborná', 'Prach 4 x']);
   assert.equal(of('900', 'carbon_dioxide').label, 'CO₂ 900 x');
   assert.equal(of('700', 'volatile_organic_compounds_parts').label, 'Vyvětrej: VOC 700');
   assert.deepEqual([[of('30', 'volatile_organic_compounds_parts'), of('700', 'volatile_organic_compounds_parts')].map((m) => [m.badge.number, m.color, m.tint])].flat(), [[1, 'green', false], [4, 'red', true]]);
   assert.deepEqual([of('700', 'volatile_organic_compounds_parts', 'all').label, of('700', 'volatile_organic_compounds_parts', 'all').badge], ['Vyvětrej: VOC', { number: 4, color: 'red' }]);
   assert.equal(of('30', 'pm25', 'all').label, 'Prach ve vzduchu');
+  const tinted = (...levels) => levels.map((tint_from) => ['15', '22', '30'].map((value) => of(value, 'pm25', 'air', tint_from === undefined ? {} : { tint_from })).map((m) => { assert.equal(m.never_tint, !m.tint); return m.tint; }));
+  assert.deepEqual(tinted(undefined, '2', 4, 'never'), [[false, true, true], [true, true, true], [false, false, true], [false, false, false]]);
 });
 
 test('ranges, trends and times come from the history', async () => {

@@ -94,7 +94,8 @@ Kde se vaří nebo sprchuje, zapněte v kartě „Vaří se tu nebo sprchuje“,
 Vlhkost v rohu je odhad: roh obvodové zdi má teplotu venku + 70 % rozdílu dovnitř. „Vyvětrej“ se píše, jen když je venku aspoň o 1 g/m³ vody méně než
 v pokoji, jinak „Odvlhči“. Bez `weather` rozhoduje jen vlhkost v pokoji.
 
-**Kvalita vzduchu** má pět stupňů, upozorňuje se od třetího (`limits: { pollution_level: 3 }`):
+**Kvalita vzduchu** má pět stupňů, upozorňuje se od třetího (`limits: { pollution_level: 3 }`). Dlaždice „Jen kvalita vzduchu“ se od třetího stupně celá podbarví, změní to
+`tint_from` (1 až 5 nebo `never`):
 
 | Senzor | 1 do | 2 do | 3 do | 4 do |
 |---|---|---|---|---|
@@ -160,7 +161,7 @@ Ve výběru karet jsou pod názvem „Domov – …“. Když tam vyberete entit
 
 | Karta | Co ukazuje | Hlavní nastavení |
 |---|---|---|
-| `domov-climate` | klima místnosti | `temperature`, `humidity`, `pollution`, `opening`, `show` |
+| `domov-climate` | klima místnosti | `temperature`, `humidity`, `pollution`, `opening`, `show`, `tint_from` |
 | `domov-room` | co se v místnosti děje: otevřené okno, co svítí a běží | `name`, `icon`, `entities`, `appliances`, `tap_action` |
 | `domov-house` | to samé pro celý dům: teplota, světla, co hraje, odvlhčovače | `show`, `entities` |
 | `domov-people` | kdo je doma | `people` |
