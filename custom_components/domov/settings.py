@@ -212,6 +212,14 @@ def limits(value: Any) -> dict[str, Any]:
     return result
 
 
+def air_limits(value: Any) -> list[Any]:
+    """The highest value of the grades 1 to 4."""
+    result = list_of(number(0, 100000))(value)
+    if len(result) != 4 or result != sorted(result):
+        raise vol.Invalid("čekám čtyři čísla od nejnižšího: nejvyšší hodnoty pro známku 1, 2, 3 a 4")
+    return result
+
+
 def comfort_limits(value: Any) -> list[Any]:
     """Too cold below, cold below, warm above, too warm above."""
     result = list_of(number(-20, 50))(value)
@@ -235,10 +243,10 @@ SETTINGS = section(
                 "neutral_strip": number(0, 100),
                 "warning_strip": number(0, 100),
                 "warning_background": number(0, 100),
-                "warning_colors": list_of(one_of(*COLORS)),
             }
         ),
         "limits": limits,
+        "air": section(dict.fromkeys(("voc_ppb", "voc_ug", "pm25", "pm10", "co2", "aqi"), air_limits)),
         "comfort": section({"heating": comfort_limits, "rest": comfort_limits}, "heating"),
         "access": section({"users": list_of(matching(USER, "není ID uživatele. Je to 32 znaků z Nastavení → Osoby → Uživatelé")), "message": text}),
         "sources": section({"outdoor_air": entity("sensor"), "camera_visits": entity("sensor"), "weather": entity("weather"), "heating_season": entity("input_boolean", "binary_sensor", "switch")}),

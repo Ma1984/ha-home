@@ -25,7 +25,7 @@ Domácnost na obrázcích je vymyšlená.
 | velikost písma, sílu barev, výšku pruhu | `tiles:` v `domov.yaml` |
 | čidlo, které jsem vyměnil, novou lampu, celou stránku | v dashboardu, tužkou a „+“ |
 | po jaké době se zásuvka sama vypne | v časovači v HA |
-| od kdy se upozorňuje | `limits:` a `comfort:` v `domov.yaml` |
+| od kdy se upozorňuje | `limits:`, `comfort:` a `air:` v `domov.yaml` |
 | barvy a zaoblení celého dashboardu | `theme:` v `domov.yaml` |
 | kdo smí na zamčená tlačítka | `access:` v `domov.yaml` |
 
@@ -94,16 +94,18 @@ Kde se vaří nebo sprchuje, zapněte v kartě „Vaří se tu nebo sprchuje“,
 Vlhkost v rohu je odhad: roh obvodové zdi má teplotu venku + 70 % rozdílu dovnitř. „Vyvětrej“ se píše, jen když je venku aspoň o 1 g/m³ vody méně než
 v pokoji, jinak „Odvlhči“. Bez `weather` rozhoduje jen vlhkost v pokoji.
 
-**Kvalita vzduchu** má pět stupňů, upozorňuje se od třetího (`limits: { pollution_level: 3 }`). Dlaždice „Jen kvalita vzduchu“ se od třetího stupně celá podbarví, změní to
-`tint_from` (1 až 5 nebo `never`):
+**Kvalita vzduchu** má známky 1 až 5, upozorňuje se od trojky (`limits: { pollution_level: 3 }`). Barva znamená všude totéž: 1 a 2 zelená, 3 oranžová, 4 a 5 červená.
+Čísla jsou nejvyšší hodnoty pro známku 1, 2, 3 a 4, nad nimi je 5. Bez nich platí tyhle:
 
-| Senzor | 1 do | 2 do | 3 do | 4 do |
-|---|---|---|---|---|
-| VOC (ppb) | 65 | 220 | 660 | 2200 |
-| VOC (µg/m³) | 300 | 1000 | 3000 | 10000 |
-| prach PM2.5 a PM1 (µg/m³) | 10 | 20 | 25 | 50 |
-| prach PM10 (µg/m³) | 20 | 40 | 50 | 100 |
-| CO₂ (ppm) | 800 | 1000 | 1400 | 2000 |
+```yaml
+air:
+  voc_ppb: [65, 220, 660, 2200]       # VOC v ppb
+  voc_ug: [300, 1000, 3000, 10000]    # VOC v µg/m³
+  pm25: [10, 20, 25, 50]              # prach PM2.5 a PM1 v µg/m³
+  pm10: [20, 40, 50, 100]             # prach PM10 v µg/m³
+  co2: [800, 1000, 1400, 2000]        # ppm
+  aqi: [50, 100, 150, 200]            # vzduch venku, americký index
+```
 
 Další nepovinné `sources`: `outdoor_air` (senzor s americkým indexem AQI) ukáže u počasí kvalitu vzduchu venku, `camera_visits` (atribut `navstevy`: seznam `id`, `od`, `do`
 a `kamera` z Frigate) dá kartě kamery jednotlivé návštěvy. Klepnutí přehraje záznam od `od` do `do`; bez `kamera` nebo když už Frigate záznam smazal, ukáže fotku. `offline_names:` mění názvy v kartě nedostupného zařízení.
@@ -161,7 +163,7 @@ Ve výběru karet jsou pod názvem „Domov – …“. Když tam vyberete entit
 
 | Karta | Co ukazuje | Hlavní nastavení |
 |---|---|---|
-| `domov-climate` | klima místnosti | `temperature`, `humidity`, `pollution`, `opening`, `show`, `tint_from` |
+| `domov-climate` | klima místnosti | `temperature`, `humidity`, `pollution`, `opening`, `show` |
 | `domov-room` | co se v místnosti děje: otevřené okno, co svítí a běží | `name`, `icon`, `entities`, `appliances`, `tap_action` |
 | `domov-house` | to samé pro celý dům: teplota, světla, co hraje, odvlhčovače | `show`, `entities` |
 | `domov-people` | kdo je doma | `people` |
@@ -244,6 +246,17 @@ label:
 
 Podmínky: `state`, `not`, `above`, `below`, `starts`, `contains`, `known` (true/false), `older_than_days`. Bez `entity` se týkají entity dlaždice; `entity` může
 být i atribut, výpočet nebo seznam entit, z nichž stačí jedna. Další podmínky, které musí platit zároveň, patří pod `if`. Výsledek je v `text`, `icon` nebo `color`.
+
+Barvy mají jedno pravidlo pro všechny dlaždice, co napíšete do `color`, to je vidět:
+
+| Barva | Kdy | Pruh a ikona | Celá dlaždice |
+|---|---|---|---|
+| `grey` | klid, nic zvláštního | ne | ne |
+| `green` | dobrá známka: vzduch, doprava, levná elektřina | ano | ne |
+| `orange` | podívejte se na to | ano | ne |
+| `red` | nefunguje nebo je to špatné | ano | ano |
+| `blue` | běží nebo hraje | ano | ano |
+| `amber` | svítí | ano | ano |
 
 Barva bez známé hodnoty je šedá. `strip: warning` ukáže pruh jen při upozornění, `strip: none` nikdy.
 

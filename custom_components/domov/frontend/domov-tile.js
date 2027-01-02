@@ -12,7 +12,7 @@
  *   humidity: sensor.bedroom_humidity
  */
 
-const VERSION = '1.2.2';
+const VERSION = '1.3.0';
 const BAD = ['unknown', 'unavailable', undefined, null, ''];
 const DAY = 86400000;
 const NBSP = '&nbsp;';
@@ -23,9 +23,11 @@ const CACHE_KEY = 'domov-settings';
 const DEFAULTS = {
   tiles: {
     value_size: 26, unit_size: 18, name_size: 14, strip_size: 12, icon_size: 24, padding: 14, strip_height: 28,
-    neutral_strip: 6, warning_strip: 35, warning_background: 18, warning_colors: ['orange', 'red', 'amber'],
+    neutral_strip: 6, warning_strip: 35, warning_background: 18,
   },
   limits: { temperature_drop: 1, cold_below: 19, warm_above: 26, dry_below: 40, humid_above: 65, corner_humid_above: 90, idle_power: 20, idle_seconds: 75, pollution_level: 3 },
+  // Air: the highest value of the grades 1 to 4, anything above is 5.
+  air: { voc_ppb: [65, 220, 660, 2200], voc_ug: [300, 1000, 3000, 10000], pm25: [10, 20, 25, 50], pm10: [20, 40, 50, 100], co2: [800, 1000, 1400, 2000], aqi: [50, 100, 150, 200] },
   access: { users: [], message: 'Tohle může jen správce.' },
   sources: {},
   network: {},
@@ -494,17 +496,24 @@ const trendText = (perHour) => {
 
 // ----------------------------------------------------------------------------------------------------------------- climate
 
-const HOUSE_ROW = { layout: 'row', any_color: true, never_tint: true };
+/** The only rule for colours: every colour but grey is in the strip and in the icon, these three are in the whole tile. */
+const WHOLE_TILE = ['red', 'blue', 'amber'];
+const isColoured = (color) => !!color && color !== 'grey';
+const HOUSE_ROW = { layout: 'row', room: true };
 const deviceClass = (r, id) => r.attr(id, 'device_class');
 const isOpen = (r, ids) => (ids || []).find((id) => r.is(id, 'on'));
 const openText = (r, id) => (deviceClass(r, id) === 'door' ? 'Dveře otevřené' : 'Okno otevřené');
 
-/** What a sensor of pollution measures and the highest values of the first four of five levels. */
+/** A grade has the same colour everywhere: 1 and 2 are good, 3 needs attention, 4 and 5 are bad. */
+const GRADES = ['grey', 'green', 'green', 'orange', 'red', 'red'];
+/** What a sensor of pollution measures and which limits in the settings it has. */
 const POLLUTIONS = [
-  { what: 'VOC', classes: ['volatile_organic_compounds_parts'], limits: [65, 220, 660, 2200] }, { what: 'VOC', classes: ['volatile_organic_compounds'], limits: [300, 1000, 3000, 10000] },
-  { what: 'Prach', classes: ['pm25', 'pm1'], limits: [10, 20, 25, 50] }, { what: 'Prach', classes: ['pm10'], limits: [20, 40, 50, 100] }, { what: 'CO₂', classes: ['carbon_dioxide'], limits: [800, 1000, 1400, 2000] },
+  { what: 'VOC', classes: ['volatile_organic_compounds_parts'], limits: 'voc_ppb' }, { what: 'VOC', classes: ['volatile_organic_compounds'], limits: 'voc_ug' },
+  { what: 'Prach', classes: ['pm25', 'pm1'], limits: 'pm25' }, { what: 'Prach', classes: ['pm10'], limits: 'pm10' }, { what: 'CO₂', classes: ['carbon_dioxide'], limits: 'co2' },
 ];
-const POLLUTION_LEVELS = [['?', 'grey'], ['Výborná', 'green'], ['Dobrá', 'light-green'], ['Zhoršená', 'orange'], ['Špatná', 'red'], ['Velmi špatná', 'purple']];
+/** Grade 1 to 5 of a value, 0 is unknown. */
+const grade = (value, limits) => (isNaN(value) ? 0 : 1 + store.data.air[limits].filter((limit) => value > limit).length);
+const POLLUTION_WORDS = ['?', 'Výborná', 'Dobrá', 'Zhoršená', 'Špatná', 'Velmi špatná'];
 const POLLUTION_CLASSES = POLLUTIONS.flatMap(({ classes }) => classes);
 /** How clean the air is, from the sensor alone: VOC, dust or CO₂. */
 const pollution = (r, id) => {
@@ -513,9 +522,8 @@ const pollution = (r, id) => {
   }
   const value = r.num(id);
   const { what, limits } = POLLUTIONS.find(({ classes }) => classes.includes(deviceClass(r, id))) || POLLUTIONS[0];
-  const level = isNaN(value) ? 0 : 1 + limits.filter((limit) => value > limit).length;
-  const [word, color] = POLLUTION_LEVELS[level];
-  return { level, what, word: level ? word : 'Nedostupné', color, text: level ? `${what} ${number(value)} ${r.attr(id, 'unit_of_measurement') || ''}`.trim() : '' };
+  const level = grade(value, limits);
+  return { level, what, word: level ? POLLUTION_WORDS[level] : 'Nedostupné', color: GRADES[level], text: level ? `${what} ${number(value)} ${r.attr(id, 'unit_of_measurement') || ''}`.trim() : '' };
 };
 
 /** Grams of water in a cubic metre of air. */
@@ -524,14 +532,6 @@ const water = (t, h) => (6.112 * Math.exp((17.67 * t) / (t + 243.5)) * h * 2.167
 const cornerHumidity = (t, h, outdoor) => {
   const corner = outdoor + (t - outdoor) * 0.7;
   return h * Math.exp((17.62 * t) / (243.12 + t) - (17.62 * corner) / (243.12 + corner));
-};
-/** Air outside by the American index (AQI), when the sensor has no colour of its own. */
-const airOutside = (index) => {
-  if (isNaN(index)) {
-    return {};
-  }
-  const level = 1 + [50, 100, 150, 200].filter((limit) => index > limit).length;
-  return { icon_num: `${level}`, color: POLLUTION_LEVELS[level][1] };
 };
 const damp = new Set();
 /** Too humid? In the room, or in its coldest corner. Airing helps only when there is less water outside. Where people cook or have a shower, only the lowest humidity of the last hour counts. */
@@ -602,7 +602,7 @@ const measure = (r, c) => {
   const unit = escapeHtml(c.unit ?? (c.attribute ? '' : r.attr(c.entity, 'unit_of_measurement')) ?? '');
   return {
     value, text: isNaN(value) ? '?' : `${c.digits === undefined ? FORMATS.auto(value) : number(value, c.digits, c.digits)}${unit ? ` ${unit}` : ''}`,
-    color: !limited || isNaN(watched) ? 'grey' : watched > c.red_above || watched < c.red_below ? 'red' : watched > c.orange_above || watched < c.orange_below ? 'orange' : 'green',
+    color: !limited || isNaN(watched) ? 'grey' : watched > c.red_above || watched < c.red_below ? 'red' : watched > c.orange_above || watched < c.orange_below ? 'orange' : 'grey',
   };
 };
 
@@ -643,7 +643,7 @@ const VIEWS = {
     return {
       value: percent ? `${percent} %` : NBSP,
       label: c.place ? `${c.place} · ${word}` : upperFirst(word),
-      color: on ? 'amber' : 'grey', tint: on, bar: percent,
+      color: on ? 'amber' : 'grey', bar: percent,
       icon_tap_action: { action: 'toggle' }, big_icon: true,
       slider: on && dimmable && c.slider !== false ? { value: percent || 0, min: 1, max: 100, color: 'amber', set: (value) => ['light', 'turn_on', { brightness_pct: value }, { entity_id: c.entity }] } : null,
     };
@@ -666,7 +666,7 @@ const VIEWS = {
     }
     return {
       name: door ? 'Dveře' : 'Okno', icon: door ? (open ? 'mdi:door-open' : 'mdi:door-closed') : open ? 'mdi:window-open-variant' : 'mdi:window-closed-variant',
-      value: !known ? 'Nedostupné' : open ? 'Otevřené' : 'Zavřené', label, color: open ? 'orange' : 'green', big_icon: true, icon_tap_action: more(),
+      value: !known ? 'Nedostupné' : open ? 'Otevřené' : 'Zavřené', label, color: open ? 'orange' : 'grey', big_icon: true, icon_tap_action: more(),
     };
   },
 
@@ -720,17 +720,16 @@ const VIEWS = {
     }
     const range = today(r, c.temperature, 1);
     return {
-      entity: c.temperature, name: 'Klima', icon: 'mdi:thermometer', plain_icon: true,
+      entity: c.temperature, name: 'Klima', icon: 'mdi:thermometer',
       value: isNaN(t) ? '?' : t.toFixed(1).replace('.', ','), unit: '°C', side: `${moving ? `<small>${moving > 0 ? '↗' : '↘'}</small>` : ''}${!c.humidity ? '' : isNaN(h) ? '?' : `${Math.round(h)} %`}`,
-      label: warning || (range ? `Dnes ${range} °C` : NBSP), color: warning ? 'orange' : 'grey', badge: dirt?.level ? { number: dirt.level, color: dirt.color } : null,
+      label: warning || (range ? `Dnes ${range} °C` : NBSP), color: !warning ? 'grey' : bad && !open ? dirt.color : 'orange', badge: dirt?.level ? { number: dirt.level, color: dirt.color } : null,
     };
   },
 
   /** Air quality in words, the strip has the measured value. */
   air: ({ r, c, limits }) => {
     const { level, word, color, text, what } = pollution(r, c.pollution);
-    const tint = level >= Number(c.tint_from ?? 3);
-    return { entity: c.pollution, name: 'Kvalita vzduchu', icon: 'mdi:air-filter', value: word, color, accent: POLLUTION_LEVELS.slice(1).map(([, name]) => name), tint, never_tint: !tint, badge: level ? { number: level, color } : null, label: !text ? NBSP : level >= limits.pollution_level && what !== 'Prach' ? `Vyvětrej: ${what} ${number(r.num(c.pollution))}` : text };
+    return { entity: c.pollution, name: 'Kvalita vzduchu', icon: 'mdi:air-filter', value: word, color, badge: level ? { number: level, color } : null, label: !text ? NBSP : level >= limits.pollution_level && what !== 'Prach' ? `Vyvětrej: ${what} ${number(r.num(c.pollution))}` : text };
   },
 
   /** What is going on in a room, from the devices chosen in the card. */
@@ -751,7 +750,7 @@ const VIEWS = {
       ...of('fan').filter((id) => r.is(id, 'on')).map((id) => [`${name(id)} běží`, 'blue']),
       ...of('media_player').filter((id) => r.is(id, 'playing') || (isTv(r, id) && r.is(id, 'on'))).map((id) => [isTv(r, id) ? 'TV zapnutá' : `${name(id)} hraje`, 'blue']),
     ];
-    return { layout: 'row', icon: 'mdi:home-outline', any_color: true, never_tint: true, label: going.map(([text]) => escapeHtml(text)).join(' · ') || (ids.length ? 'Nic neběží' : ''), color: going[0]?.[1] || 'grey', tap_action: { action: 'none' } };
+    return { layout: 'row', icon: 'mdi:home-outline', room: true, label: going.map(([text]) => escapeHtml(text)).join(' · ') || (ids.length ? 'Nic neběží' : ''), color: going[0]?.[1] || 'grey', tap_action: { action: 'none' } };
   },
 
   /** The whole house in one low tile. */
@@ -783,24 +782,23 @@ const VIEWS = {
     const [t, h] = [of('temperature'), of('humidity')];
     const level = Math.max(0, ...t.map((id) => Math.abs(comfort(r, r.num(id), limits))));
     const wet = h.some((humidity) => dampness(r, { humidity, temperature: t.find((id) => device(id) && device(id) === device(humidity)), steam: (c.steam || []).includes(humidity) }, limits).wet);
-    const stale = of(...POLLUTION_CLASSES).some((id) => pollution(r, id).level >= limits.pollution_level);
+    const dirt = Math.max(0, ...of(...POLLUTION_CLASSES).map((id) => pollution(r, id).level));
     return { name: 'Doma', icon: 'mdi:home-thermometer-outline', value: range(t, 1) ? `<span style="font-size: .84em; white-space: nowrap">${range(t, 1)}°</span>` : '?', label: range(h, 0) ? `Vlhkost ${range(h, 0)} %` : NBSP,
-      color: level > 1 ? 'red' : wet || stale ? 'orange' : 'grey' };
+      color: level > 1 ? 'red' : dirt >= limits.pollution_level ? GRADES[dirt] : wet ? 'orange' : 'grey' };
   },
 
-  weather: ({ r, s, c }) => {
+  weather: ({ r, s, c, limits }) => {
     const weather = r.get(c.entity);
     const source = c.air_quality || s.sources.outdoor_air;
-    const air = { ...airOutside(r.num(source)), ...r.get(source)?.attributes };
-    const warn = !!air.color && !['green', 'light-green'].includes(air.color);
+    const level = grade(r.num(source), 'aqi');
+    const warn = level >= limits.pollution_level;
     const icons = { partlycloudy: 'weather-partly-cloudy', 'clear-night': 'weather-night', exceptional: 'alert-circle-outline' };
     const { temperature: t, humidity: h } = weather?.attributes || {};
-    const level = Number(String(air.icon_num || '').replace(/[^0-9]/g, ''));
     return {
       name: 'Venku', icon: `mdi:${icons[weather?.state] || `weather-${weather?.state}`}`, value: t == null ? '?' : Math.round(t), unit: '°C',
-      side: h == null ? '' : `${Math.round(h)} %`, label: !source ? CONDITION_NAMES[weather?.state] || NBSP : !air.color ? 'Bez údajů' : warn ? 'Znečištěný vzduch' : 'Čistý vzduch',
-      color: warn ? 'orange' : 'grey', badge: level ? { number: level, color: air.color } : null,
-      icon_color: { sunny: 'amber', partlycloudy: 'amber', 'clear-night': 'indigo', cloudy: 'blue-grey', fog: 'blue-grey' }[weather?.state] || 'blue', plain_icon: true,
+      side: h == null ? '' : `${Math.round(h)} %`, label: !source ? CONDITION_NAMES[weather?.state] || NBSP : !level ? 'Bez údajů' : warn ? 'Znečištěný vzduch' : 'Čistý vzduch',
+      color: warn ? GRADES[level] : 'grey', badge: level ? { number: level, color: GRADES[level] } : null,
+      icon_color: { sunny: 'amber', partlycloudy: 'amber', 'clear-night': 'indigo', cloudy: 'blue-grey', fog: 'blue-grey' }[weather?.state] || 'blue',
     };
   },
 
@@ -838,7 +836,7 @@ const VIEWS = {
       }
     }
     return {
-      icon: null, value, label, color: idle ? 'orange' : on ? 'blue' : 'grey', tint: on && !idle, accent: ['orange', 'red', 'blue'],
+      icon: null, value, label, color: idle ? 'orange' : on ? 'blue' : 'grey',
       bar: end && !idle ? (100 * (end - Date.now())) / (length * MINUTE) : null, refresh: on ? 1 : 0,
       tap_action: { action: 'none' },
       controls: [
@@ -874,7 +872,7 @@ const VIEWS = {
       name: running ? `${{ dry: 'Suší se', cool: 'Chladí se' }[phase] || 'Běží'}${program ? ` · ${program}` : ''}` : c.name ?? name, icon: picture, own_name: true, value,
       label: running ? `Od ${clock(start)}` : isNaN(last) ? NBSP : done ? `${waiting} od ${day}${clock(last)}` : `Naposledy ${day || 'dnes '}${clock(last)}`,
       label_right: running && !isNaN(end) ? `Konec ${clock(end)}` : '',
-      color: running ? 'blue' : done || state === 'paused' ? 'orange' : state === 'alarm' ? 'red' : 'grey', tint: running, accent: ['orange', 'red', 'blue'],
+      color: running ? 'blue' : done || state === 'paused' ? 'orange' : state === 'alarm' ? 'red' : 'grey',
       bar: running && end > start ? (100 * (Date.now() - start)) / (end - start) : null, refresh: 30,
     };
   },
@@ -940,7 +938,7 @@ const VIEWS = {
     const working = ['mowing', 'returning'].includes(state);
     return {
       icon: 'mdi:robot-mower-outline', value: { docked: 'V doku', mowing: 'Seká', paused: 'Pozastavená', returning: 'Vrací se do doku', error: 'Porucha' }[state] || 'Nedostupná',
-      label: isNaN(battery) ? NBSP : `Baterie ${number(battery)} %${lost ? ' · bez připojení' : ''}`, bar: isNaN(battery) ? null : battery, color: state === 'error' ? 'red' : state === 'paused' ? 'orange' : working ? 'blue' : 'grey', tint: working, accent: ['orange', 'red', 'blue'],
+      label: isNaN(battery) ? NBSP : `Baterie ${number(battery)} %${lost ? ' · offline' : ''}`, bar: isNaN(battery) ? null : battery, color: state === 'error' ? 'red' : state === 'paused' ? 'orange' : working ? 'blue' : 'grey',
     };
   },
 
@@ -960,7 +958,7 @@ const VIEWS = {
   /** On/off switch of a house mode, label explains what it does. */
   mode: ({ r, c }) => {
     const on = r.is(c.entity, 'on');
-    return { value: on ? 'Zapnuto' : 'Vypnuto', round_icon: true, active: on, tap_action: { action: 'toggle' } };
+    return { value: on ? 'Zapnuto' : 'Vypnuto', color: on ? 'blue' : 'grey', tap_action: { action: 'toggle' } };
   },
 
   /** Low tile with an icon and a name that does something. "lock: true" lets only the admin and access.users press it. */
@@ -999,7 +997,7 @@ const VIEWS = {
 
   /** Several levels side by side, e.g. ink in a printer. */
   levels: ({ r, c }) => ({
-    plain_icon: true, layout: 'levels',
+    layout: 'levels',
     levels: c.levels.map((color) => ({ ...color, value: r.num(color.entity) })),
   }),
 
@@ -1051,7 +1049,7 @@ const VIEWS = {
     const via = c.key ? r.attr(c.link, 'body')?.[c.key]?.pres : '';
     return {
       icon: 'mdi:access-point', value: online ? (isNaN(clients) ? '?' : clients) : c.optional ? 'Vypnutý' : 'Offline', unit: online ? 'zařízení' : '',
-      color: online ? 'green' : r.is(c.entity, 'off') && !c.optional ? 'orange' : 'grey', label: via ? `Přes ${escapeHtml(via)}` : NBSP, warning: 'Bod neodpovídá', strip: 'filled',
+      color: online ? 'grey' : r.is(c.entity, 'off') && !c.optional ? 'orange' : 'grey', label: via ? `Přes ${escapeHtml(via)}` : NBSP, warning: 'Bod neodpovídá', strip: 'filled',
     };
   },
 
@@ -1097,7 +1095,7 @@ const VIEWS = {
     return {
       layout: 'media', name: `${playing ? 'Teď hraje' : 'Pozastaveno'} – ${c.place || a.friendly_name}`, icon: 'mdi:music', value: escapeHtml(a.media_title || 'Neznámá skladba'), wrap: true,
       label: [artist, album].filter(Boolean).map(escapeHtml).join(' · ') || NBSP, label_right: length ? `${time(position)} / ${time(length)}` : '',
-      color: playing ? 'blue' : 'grey', tint: playing, accent: ['blue'], progress: length ? (position / length) * 100 : null, refresh: playing ? 5 : 0,
+      color: playing ? 'blue' : 'grey', progress: length ? (position / length) * 100 : null, refresh: playing ? 5 : 0,
       volume_row: c.volume ? {
         slider: { value: volume, min: 0, max: 100, color: 'blue', text: `${volume} %`, set: (value) => ['media_player', 'volume_set', { volume_level: value / 100 }, { entity_id: c.entity }] },
         before: [{ icon: 'mdi:minus', tap_action: perform('media_player.volume_down', c.entity) }], after: [{ icon: 'mdi:plus', tap_action: perform('media_player.volume_up', c.entity) }],
@@ -1125,7 +1123,7 @@ const VIEWS = {
     const choose = (item) => (item.script || c.script ? perform(item.script || c.script, undefined, { zdroj: item.source }) : perform('media_player.select_source', c.entity, { source: item.source }));
     return {
       icon: null, name: 'Televize', value: on ? escapeHtml(channel || source || 'Zapnutá') : { unavailable: 'Nedostupná', unknown: '?' }[device?.state] || 'Vypnutá',
-      color: on ? 'blue' : 'grey', tint: on, accent: ['blue'], tap_action: live ? more(c.channels) : more(), height: on ? 3 : 2,
+      color: on ? 'blue' : 'grey', tap_action: live ? more(c.channels) : more(), height: on ? 3 : 2,
       controls: [
         ...(live ? [{ icon: 'mdi:chevron-left', title: 'Předchozí kanál', tap_action: perform('input_select.select_previous', c.channels) }, { icon: 'mdi:chevron-right', title: 'Další kanál', tap_action: perform('input_select.select_next', c.channels) }] : []),
         { icon: 'mdi:power', active: on, tap_action: perform('media_player.toggle', c.entity) },
@@ -1218,7 +1216,7 @@ const trackerOf = (hass, entityId) => {
 /** Icons for entities without their own. */
 const ICONS = { light: 'mdi:lightbulb', switch: 'mdi:power-socket-eu', input_boolean: 'mdi:toggle-switch-outline', script: 'mdi:play', button: 'mdi:gesture-tap', scene: 'mdi:palette', fan: 'mdi:fan', climate: 'mdi:thermostat' };
 
-const SIZES = { room: [6, 1], house_lights: [6, 1], house_media: [6, 1], house_dehumidifiers: [6, 1], fan: [12, 2], mower: [12, 2], thermostat: [12, 2], mode: [12, 2], socket: [12, 2], tv: [12, 'auto'], appliance: [12, 2], media: [12, 3], volume: [12, 2], levels: [12, 3], fill: [6, 2], number: [6, 2], button: [12, 1], link: [12, 2], visit: [6, 'auto'], network_device: [6, 'auto'], offline: [6, 'auto'], unknown_devices: [12, 'auto'] };
+const SIZES = { room: [6, 1], house_lights: [6, 1], house_media: [6, 1], house_dehumidifiers: [6, 1], fan: [12, 2], mower: [12, 2], thermostat: [12, 2], socket: [12, 2], tv: [12, 'auto'], appliance: [12, 2], media: [12, 3], volume: [12, 2], levels: [12, 3], fill: [6, 2], number: [6, 2], button: [12, 1], link: [12, 2], visit: [6, 'auto'], network_device: [6, 'auto'], offline: [6, 'auto'], unknown_devices: [12, 'auto'] };
 
 const css = `
   :host { display: block; height: 100%; }
@@ -1233,6 +1231,7 @@ const css = `
   .icon-button { margin: -8px; padding: 8px; flex: none; }
   .body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: space-between; padding: 0 var(--pad); gap: 8px; }
   .value { font-size: var(--value-size); font-weight: 500; line-height: 1.2; min-width: 0; color: var(--primary-text-color); }
+  .value.long { font-size: calc(var(--value-size) * .84); white-space: nowrap; }
   .body.two { container-type: inline-size; }
   .body.two .value { white-space: nowrap; }
   /* Two numbers side by side on a narrow phone. */
@@ -1271,7 +1270,6 @@ const css = `
   .controls button.round { border-radius: 50%; }
   .controls button ha-icon { --mdc-icon-size: 22px; }
   .with-controls { position: absolute; right: var(--pad); top: 10px; bottom: var(--strip-height); display: flex; align-items: center; }
-  .round { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 50%; }
   .round ha-icon { --mdc-icon-size: 22px; display: flex; }
   .volume { display: flex; align-items: center; gap: 8px; padding: 7px var(--pad); }
   .progress { height: 4px; }
@@ -1392,7 +1390,7 @@ class DomovTile extends HTMLElement {
     const c = this.config;
     const s = store.data;
     const r = this.reader;
-    const notice = (name, label, color = 'red') => ({ buttons: [], controls: [], accent: s.tiles.warning_colors, tap_action: { action: 'none' }, evaluator: new Evaluator(c, r, this), name: escapeHtml(name), color,
+    const notice = (name, label, color = 'red') => ({ buttons: [], controls: [], tap_action: { action: 'none' }, evaluator: new Evaluator(c, r, this), name: escapeHtml(name), color,
       ...(this.size().rows === 1 ? { layout: 'row', label } : label ? { value: '?', label } : {}) });
     const needed = this.checked.needed();
     if (needed) {
@@ -1422,9 +1420,6 @@ class DomovTile extends HTMLElement {
     if (c.color !== undefined) {
       model.color = e.color(c.color);
     }
-    if (c.icon_color !== undefined) {
-      model.icon_color = e.color(c.icon_color, {}, null);
-    }
     const extra = { color: model.color };
     if (c.value !== undefined) {
       model.value = e.text(c.value, extra);
@@ -1435,7 +1430,6 @@ class DomovTile extends HTMLElement {
       model.value = '?';
       model.unit = '';
     }
-    model.accent = c.accent || model.accent || s.tiles.warning_colors;
     model.strip = c.strip || model.strip;
     model.warning_text = c.warning !== undefined ? e.text(c.warning, extra) : model.warning;
     if (c.label !== undefined) {
@@ -1450,7 +1444,6 @@ class DomovTile extends HTMLElement {
       active: b.active === undefined ? false : typeof b.active === 'object' ? e.holds({ if: b.active }) : e.isJs(b.active) ? !!e.js(b.active) : b.active })).filter((b) => b.show === undefined || e.holds({ if: b.show }));
     model.buttons = list(c.buttons || model.buttons || []);
     model.controls = list(c.controls || model.controls || []);
-    model.tint = c.tint === undefined ? model.tint : typeof c.tint === 'boolean' ? c.tint : e.isJs(c.tint) ? !!e.js(c.tint) : e.holds({ if: c.tint });
     model.tap_action = e.tap(c.tap_action) || model.tap_action || (entity ? more() : { action: 'none' });
     if (c.confirm) {
       model.tap_action = { ...model.tap_action, confirmation: { text: c.confirm } };
@@ -1512,20 +1505,20 @@ class DomovTile extends HTMLElement {
   render(m) {
     const t = store.data.tiles;
     const size = `--pad:${t.padding}px;--value-size:${t.value_size}px;--unit-size:${t.unit_size}px;--name-size:${t.name_size}px;--strip-size:${t.strip_size}px;--icon-size:${t.icon_size}px;--strip-height:${t.strip_height}px;`;
-    const accented = m.accent?.includes(m.color);
-    const tinted = (m.color === 'red' && !m.never_tint) || (m.tint && accented);
+    const coloured = isColoured(m.color);
+    // A low tile of a room shows its colour only in the icon, a device in the network has no strip that could show it.
+    const tinted = !m.room && (WHOLE_TILE.includes(m.color) || (m.layout === 'device' && coloured));
     const background = tinted ? `background-color:${mix(m.color, t.warning_background, 'var(--card-background-color)')};` : '';
-    const iconColor = m.icon_color ? `var(--${m.icon_color}-color)`
-      : !m.plain_icon && (accented || ['orange', 'amber', 'red', 'deep-orange'].includes(m.color)) && m.color !== 'grey' ? `var(--${m.color}-color)` : 'var(--secondary-text-color)';
+    const iconColor = m.icon_color || coloured ? `var(--${m.icon_color || m.color}-color)` : 'var(--secondary-text-color)';
     const clickable = m.tap_action?.action !== 'none';
     const height = m.height ? `min-height:${m.height * 64 - 8}px;` : '';
     const open = (cls) => `<ha-card class="${cls} ${clickable ? '' : 'idle'}" style="${size}${height}${background}" ${clickable ? 'tabindex="0" role="button"' : ''}>`;
     const locked = m.lock ? icon(this.allowed() ? 'mdi:lock-open-variant-outline' : 'mdi:lock', '', 'class="lock"') : '';
 
     if (m.layout === 'row') {
-      const mark = m.circle ? `<div class="circle" style="background:${mix(m.circle, 20)}">${icon(m.icon, `var(--${m.circle}-color)`)}</div>` : icon(m.icon, tinted || accented || (m.any_color && m.color !== 'grey') ? `var(--${m.color}-color)` : m.any_color ? 'var(--grey-color)' : 'var(--secondary-text-color)');
+      const mark = m.circle ? `<div class="circle" style="background:${mix(m.circle, 20)}">${icon(m.icon, `var(--${m.circle}-color)`)}</div>` : icon(m.icon, m.room && !coloured ? 'var(--grey-color)' : iconColor);
       const right = m.side !== undefined ? `<span class="strip" style="padding:0;color:var(--secondary-text-color)">${m.side}</span>` : '';
-      return `${open(m.circle ? 'row service' : m.any_color ? 'row room' : 'row')}${mark}<div class="grow"><div class="name">${m.name ?? ''}</div>${m.label ? `<div class="sub">${m.label}</div>` : ''}</div>${right}${locked}</ha-card>`;
+      return `${open(m.circle ? 'row service' : m.room ? 'row room' : 'row')}${mark}<div class="grow"><div class="name">${m.name ?? ''}</div>${m.label ? `<div class="sub">${m.label}</div>` : ''}</div>${right}${locked}</ha-card>`;
     }
     if (m.layout === 'people') {
       return `${open('idle')}<div class="people">${m.people.map((p, i) => `<div data-person="${i}"><div class="face">${p.picture ? `<img class="${p.home ? '' : 'away'}" src="${escapeHtml(p.picture)}" alt="${escapeHtml(p.name)}">` : icon('mdi:account', '')}</div><div class="place">${escapeHtml(p.place)}</div></div>`).join('')}</div></ha-card>`;
@@ -1533,15 +1526,15 @@ class DomovTile extends HTMLElement {
     if (m.layout === 'photo') {
       return `${open('photo-card')}<div class="photo">${m.image ? `<img src="${escapeHtml(m.image)}" alt="" loading="lazy">` : icon('mdi:account-off-outline', '')}</div>${this.strip(m, t)}</ha-card>`;
     }
-    const orangeTint = m.layout === 'device' && m.color === 'orange' ? `background-color:${mix('orange', t.warning_background, 'var(--card-background-color)')}` : '';
     if (m.layout === 'device') {
-      return `<ha-card class="device" tabindex="0" role="button" style="${size}${orangeTint}"><div class="head"><div class="name">${m.name}${m.subtitle ? `<div>${m.subtitle}</div>` : ''}</div>${icon(m.icon, iconColor)}</div><div class="lines">${m.lines.map((l) => `<div>${escapeHtml(l)}</div>`).join('')}</div></ha-card>`;
+      return `<ha-card class="device" tabindex="0" role="button" style="${size}${background}"><div class="head"><div class="name">${m.name}${m.subtitle ? `<div>${m.subtitle}</div>` : ''}</div>${icon(m.icon, iconColor)}</div><div class="lines">${m.lines.map((l) => `<div>${escapeHtml(l)}</div>`).join('')}</div></ha-card>`;
     }
-    const head = `<div class="head"><div class="name">${m.name ?? ''}</div>${m.icon && !m.round_icon && !m.controls.length ? (m.icon_tap_action ? `<div class="icon-button" data-icon>${icon(m.icon, iconColor)}</div>` : icon(m.icon, iconColor)) : ''}</div>`;
+    const head = `<div class="head"><div class="name">${m.name ?? ''}</div>${m.icon && !m.controls.length ? (m.icon_tap_action ? `<div class="icon-button" data-icon>${icon(m.icon, iconColor)}</div>` : icon(m.icon, iconColor)) : ''}</div>`;
     const unit = m.unit ? `<span class="unit"> ${m.unit}</span>` : '';
     const inline = m.inline_slider ? this.slider(m.inline_slider, 'inline', 'big-slider') : '';
     const side = m.side ? `<div class="side">${m.side}</div>` : '';
-    const body = `<div class="body${side ? ' two' : ''}"><div class="value ${m.wrap ? 'wrap' : ''}">${m.value ?? ''}${unit}</div>${side}${inline}</div>`;
+    const long = !side && !m.wrap && this.size().columns < 12 && `${m.value ?? ''}${m.unit || ''}`.replace(/<[^>]*>|&nbsp;/g, '').length > 10;
+    const body = `<div class="body${side ? ' two' : ''}"><div class="value ${m.wrap ? 'wrap' : ''}${long ? 'long' : ''}">${m.value ?? ''}${unit}</div>${side}${inline}</div>`;
     if (m.layout === 'offline') {
       return `${open('offline')}${head}${body}</ha-card>`;
     }
@@ -1562,35 +1555,33 @@ class DomovTile extends HTMLElement {
       const options = m.naming.map(({ id, text }) => `<option value="${escapeHtml(id)}">${escapeHtml(text)}</option>`).join('');
       return `${open('tall')}${head}${body}<div class="naming"><select aria-label="Které zařízení">${options}</select><input type="text" maxlength="40" placeholder="Jméno, třeba Anna - telefon" aria-label="Jméno"><button type="button" data-save>Uložit</button></div>${this.strip(m, t)}</ha-card>`;
     }
-    const round = m.round_icon ? `<div class="with-controls"><div class="round" style="background:${m.active ? 'var(--blue-color)' : mix('primary-text', 8)}">${icon(m.icon, m.active ? '#ffffff' : 'var(--secondary-text-color)')}</div></div>` : '';
-    return `${open(m.tall ? 'tall' : '')}${head}${body}${controls}${round}${m.slider ? this.slider(m.slider, 'strip', 'strip-slider') : ''}${this.strip(m, t, locked)}</ha-card>`;
+    return `${open(m.tall ? 'tall' : '')}${head}${body}${controls}${m.slider ? this.slider(m.slider, 'strip', 'strip-slider') : ''}${this.strip(m, t, locked)}</ha-card>`;
   }
 
   strip(m, t, locked = '') {
-    const warns = ['orange', 'red', 'blue'].includes(m.color);
-    const accented = m.accent?.includes(m.color);
+    const coloured = isColoured(m.color);
     let label = m.label;
-    if (warns && m.warning_text !== undefined) {
+    if (coloured && m.warning_text !== undefined) {
       label = m.warning_text;
     }
-    if (m.strip === 'none' || (m.strip === 'warning' && !warns)) {
+    if (m.strip === 'none' || (m.strip === 'warning' && !coloured)) {
       return `<div class="strip">${NBSP}${locked}</div>`;
     }
     const empty = label === undefined || label === '' || label === NBSP;
     if (m.strip === 'filled' && empty) {
       return `<div class="strip">${NBSP}</div>`;
     }
-    const color = accented ? m.color : 'primary-text';
-    const base = accented ? t.warning_strip : t.neutral_strip;
+    const color = coloured ? m.color : 'primary-text';
+    const base = coloured ? t.warning_strip : t.neutral_strip;
     let background = mix(color, base);
     if (m.slider) {
       background = 'transparent';
     } else if (m.bar !== null && m.bar !== undefined && !isNaN(m.bar)) {
       const width = Math.max(2, Math.min(100, m.bar));
-      background = `linear-gradient(to right, ${mix(color, base + 14)} ${width}%, ${mix(color, accented ? t.warning_background : t.neutral_strip)} ${width}%)`;
+      background = `linear-gradient(to right, ${mix(color, base + 14)} ${width}%, ${mix(color, coloured ? t.warning_background : t.neutral_strip)} ${width}%)`;
     }
     const badge = m.badge ? icon(`mdi:numeric-${m.badge.number}-circle`, `var(--${m.badge.color}-color)`) : '';
-    return `<div class="strip ${m.slider ? 'over' : ''}" style="background:${background};color:var(--${accented ? 'primary' : 'secondary'}-text-color)"><span>${empty ? NBSP : label}</span>${m.label_right ? `<span>${m.label_right}</span>` : ''}${badge}${locked}</div>`;
+    return `<div class="strip ${m.slider ? 'over' : ''}" style="background:${background};color:var(--${coloured ? 'primary' : 'secondary'}-text-color)"><span>${empty ? NBSP : label}</span>${m.label_right ? `<span>${m.label_right}</span>` : ''}${badge}${locked}</div>`;
   }
 
   slider(s, id, cls) {
@@ -1782,8 +1773,6 @@ const MEASURED = ['temperature', 'humidity', ...POLLUTION_CLASSES];
 /** Timer of a socket: switch.dryer has timer.dryer, when the card does not say otherwise. */
 const timerOf = (c) => c.timer || `timer.${String(c.entity).split('.')[1]}`;
 
-/** From which air grade the whole tile is coloured, Number('never') is never reached. */
-const TINT_FROM = { 1: 'Vždy', 2: 'Od známky 2', 3: 'Od známky 3', 4: 'Od známky 4', 5: 'Jen známka 5', never: 'Nikdy' };
 const LIMIT_FIELDS = ['orange_above', 'red_above', 'orange_below', 'red_below'];
 const limit = (name) => ({ name, selector: { number: { mode: 'box', step: 'any' } } });
 const limits = () => [pair(limit('orange_above'), limit('red_above')), pair(limit('orange_below'), limit('red_below'))];
@@ -1800,9 +1789,9 @@ const GRAPH = {
 
 const CARDS = {
   'domov-climate': {
-    kind: 'climate', name: 'Teplota, vlhkost a vzduch', description: 'Teplota, vlhkost a kvalita vzduchu v místnosti s radou, kdy vyvětrat.', fields: ['temperature', 'humidity', 'pollution', 'opening', 'show', 'tint_from', 'steam'],
+    kind: 'climate', name: 'Teplota, vlhkost a vzduch', description: 'Teplota, vlhkost a kvalita vzduchu v místnosti s radou, kdy vyvětrat.', fields: ['temperature', 'humidity', 'pollution', 'opening', 'show', 'steam'],
     form: () => [measuring('temperature', 'temperature'), measuring('humidity', 'humidity'), measuring('pollution', ...POLLUTION_CLASSES), many('opening', 'binary_sensor'), NAMING,
-      select('show', Object.fromEntries(Object.entries(CLIMATE_SHOWS).map(([key, show]) => [key, show.label]))), select('tint_from', TINT_FROM, only('show', 'air')), flag('steam'), TAP],
+      select('show', Object.fromEntries(Object.entries(CLIMATE_SHOWS).map(([key, show]) => [key, show.label]))), flag('steam'), TAP],
     stub: (hass, all) => climateOf(hass, all.find((id) => id.startsWith('sensor.') && hass.states[id]?.attributes.device_class === 'temperature') || ''),
     suggest: (hass, id) => {
       const found = climateOf(hass, id);
@@ -1845,7 +1834,7 @@ const CARDS = {
     stub: (hass, all) => ({ entity: all.find((id) => id.startsWith('sensor.') && APPLIANCES.some(([pattern]) => pattern.test(id))) || '' }),
   },
   'domov-button': {
-    kind: 'button', name: 'Tlačítko', description: 'Spustí skript nebo akci, umí se zeptat a jde zamknout.', fields: ['entity', 'confirm', 'lock', 'restricted', 'restricted_message', 'side', 'accent', 'tint'],
+    kind: 'button', name: 'Tlačítko', description: 'Spustí skript nebo akci, umí se zeptat a jde zamknout.', fields: ['entity', 'confirm', 'lock', 'restricted', 'restricted_message', 'side'],
     form: () => [entity('entity', BUTTON_DOMAINS), NAMING, text('confirm'), flag('lock'), TAP],
     stub: (hass, all) => ({ entity: all.find((id) => id.startsWith('script.')) }),
     suggest: (hass, id) => (['script', 'button', 'input_button', 'scene'].includes(domainOf(id)) ? [{ config: { entity: id } }] : null),
@@ -1920,7 +1909,7 @@ const CARDS = {
   },
   'domov-tile': {
     kind: 'tile', name: 'Obecná dlaždice', description: 'Hodnota libovolné entity s vlastním textem, barvou a pruhem. Pro všechno, co nemá svou kartu.',
-    fields: ['entity', 'icon_color', 'value', 'unit', 'side', 'strip', 'accent', 'tint', 'bar', 'buttons', 'controls', 'confirm', 'lock', 'restricted', 'restricted_message'],
+    fields: ['entity', 'value', 'unit', 'side', 'strip', 'bar', 'buttons', 'controls', 'confirm', 'lock', 'restricted', 'restricted_message'],
     form: () => [entity('entity'), NAMING, pair(text('value'), text('unit')), text('label'), STRIP,
       { name: 'color', selector: { object: {} } }, { name: 'bar', selector: { object: {} } }, TAP],
     stub: (hass, all) => ({ entity: all.find((id) => id.startsWith('sensor.')) || 'sun.sun' }),
@@ -1929,14 +1918,14 @@ const CARDS = {
 };
 
 const LABELS = {
-  temperature: 'Teplota', humidity: 'Vlhkost', pollution: 'Znečištění vzduchu', opening: 'Okna a dveře', steam: 'Vaří se tu nebo sprchuje', entities: 'Zařízení', minutes: 'Tlačítka s minutami', connected: 'Spotřebič je připojený', empty_water: 'Má nádobu na vodu', show: 'Co ukázat', tint_from: 'Podbarvit celou dlaždici', entity: 'Entita', name: 'Název', icon: 'Ikona', place: 'Místo', value: 'Hodnota', unit: 'Jednotka (malá)', label: 'Text v pruhu', color: 'Barva', bar: 'Naplnění pruhu', strip: 'Pruh',
+  temperature: 'Teplota', humidity: 'Vlhkost', pollution: 'Znečištění vzduchu', opening: 'Okna a dveře', steam: 'Vaří se tu nebo sprchuje', entities: 'Zařízení', minutes: 'Tlačítka s minutami', connected: 'Spotřebič je připojený', empty_water: 'Má nádobu na vodu', show: 'Co ukázat', entity: 'Entita', name: 'Název', icon: 'Ikona', place: 'Místo', value: 'Hodnota', unit: 'Jednotka (malá)', label: 'Text v pruhu', color: 'Barva', bar: 'Naplnění pruhu', strip: 'Pruh',
   tap_action: 'Po klepnutí', confirm: 'Zeptat se před provedením', lock: 'Jen pro správce a vybrané', volume: 'Přidat hlasitost', max: 'Nejvíc', power: 'Senzor příkonu',
   phase: 'Fáze cyklu', end: 'Konec', program: 'Program', last: 'Naposledy skončila', clients: 'Počet zařízení', optional: 'Smí být vypnutý', script: 'Skript', link: 'Senzor s propojením bodů',
   timer: 'Časovač', appliances: 'Spotřebiče v zásuvkách', sources: 'Tlačítka zdrojů', channels: 'Seznam kanálů', attribute: 'Atribut místo stavu', digits: 'Desetinná místa', levels: 'Víc sloupců',
   orange_above: 'Oranžová nad', red_above: 'Červená nad', orange_below: 'Oranžová pod', red_below: 'Červená pod', limit_entity: 'Meze hlídají jinou entitu', hours: 'Kolik hodin', key: 'Klíč bodu v senzoru', people: 'Lidé', index: 'Kolikátá návštěva',
 };
 const HELP = {
-  pollution: 'Senzor VOC, prachu nebo CO₂. Co měří, se pozná samo.', opening: 'Když je otevřeno, dlaždice to napíše.', tint_from: 'Prázdné = od známky 3.', steam: 'Počítá se nejnižší vlhkost za hodinu, aby pára nehlásila vlhko.', value: 'Třeba {} pro stav, {sensor.x|1} pro číslo na jedno desetinné místo.', label: 'Stejný zápis jako u hodnoty.', color: 'Název barvy, nebo pravidla. První, které platí, vyhraje.',
+  pollution: 'Senzor VOC, prachu nebo CO₂. Co měří, se pozná samo.', opening: 'Když je otevřeno, dlaždice to napíše.', steam: 'Počítá se nejnižší vlhkost za hodinu, aby pára nehlásila vlhko.', value: 'Třeba {} pro stav, {sensor.x|1} pro číslo na jedno desetinné místo.', label: 'Stejný zápis jako u hodnoty.', color: 'Název barvy, nebo pravidla. První, které platí, vyhraje.',
   bar: 'Entita s procenty, nebo {entity, max}.', confirm: 'Text otázky. Prázdné = neptat se.', people: 'Seznam: entity, name, place.', timer: 'Prázdné = stejný název jako zásuvka.', appliances: 'Zásuvky, které nejsou světlo: odvlhčovač, sušák…', script: 'U televize přepne zdroj, u sítě uloží jméno.',
   channels: 'Položky „12 · ČT1“. Šipky přepínají kanál.', max: 'U hlasitosti nejvyšší hodnota, u zaplnění plný stav (prázdné = procenta).', levels: 'Místo jednoho pruhu, třeba barvy v tiskárně.',
 };
@@ -2406,7 +2395,7 @@ const wordField = (check, value, where) => (typeof value === 'string' ? undefine
 /** What each setting may contain. */
 const FIELDS = {
   name: contentField, label: contentField, warning: contentField, value: contentField, unit: contentField, side: contentField, place: contentField,
-  icon: (check, value, where) => check.icon(value, where), color: (check, value, where) => check.color(value, where), icon_color: (check, value, where) => check.color(value, where),
+  icon: (check, value, where) => check.icon(value, where), color: (check, value, where) => check.color(value, where),
   tap_action: (check, value, where) => check.action(value, where), icon_tap_action: (check, value, where) => check.action(value, where),
   hours: numberField(1, 168, true), refresh: numberField(1, 3600), columns: numberField(1, 48, true), rows: (check, value, where) => value === 'auto' || check.number(value, where, 1, 30, true),
   entity: (check, value, where) => check.entity(value, where, ...({ visit: ['image', 'camera'], socket: ['switch'], tv: ['media_player'], appliance: ['sensor', 'binary_sensor', 'switch'] }[check.card.kind] || [])),
@@ -2419,7 +2408,6 @@ const FIELDS = {
     isEmpty(item.script) || check.entity(item.script, at, 'script');
   }),
   temperature: entityField('sensor', 'input_number', 'number'), humidity: entityField('sensor', 'input_number', 'number'), pollution: entityField('sensor'), opening: entitiesField('binary_sensor', 'input_boolean'), entities: entitiesField(),
-  tint_from: (check, value, where) => check.known(String(value), Object.keys(TINT_FROM), where),
   steam: (check, value, where) => (check.card.kind === 'climate' ? yesNoField : entitiesField('sensor'))(check, value, where),
   key: wordField, confirm: wordField, restricted_message: wordField,
   show: (check, value, where) => {
@@ -2434,8 +2422,6 @@ const FIELDS = {
   clients: entityField('sensor'), script: entityField('script'), link: entityField('sensor'), source: entityField('sensor'),
   minutes: (check, value, where) => check.list(value, where).forEach((item) => check.number(Number(item), where, 1, 1440, true)),
   min: numberField(-1e6, 1e6), max: (check, value, where) => (check.card.kind === 'fill' && typeof value === 'string' ? check.entity(value, where) : check.number(value, where, -1e12, 1e12)), step: numberField(0.01, 1e6), index: numberField(0, 100, true),
-  accent: (check, value, where) => check.list(value, where).forEach((item) => check.known(item, COLORS, where)),
-  tint: (check, value, where) => check.test(value, where),
   bar: (check, value, where) => {
     if (typeof value === 'number') {
       check.number(value, where, 0, 100);
@@ -2525,10 +2511,13 @@ const deviceName = (hass, id) => {
 /** Smooth graph of the last day. It is drawn by apexcharts-card when it is installed, otherwise by the history graph of Home Assistant. */
 const GRAPH_STYLES = { temperature: { title: 'Teplota', color: '#ff9800', range: [19, 23], digits: 1 }, humidity: { title: 'Vlhkost', color: '#2196f3', range: [55, 75], digits: 0 } };
 /** Air starts at zero and reaches at least the end of the second grade, so that clean air stays at the bottom. */
-POLLUTIONS.forEach(({ classes, limits }) => classes.forEach((kind) => { GRAPH_STYLES[kind] = { title: 'Kvalita vzduchu', color: '#26a69a', range: [0, limits[1]], digits: 0 }; }));
+const graphStyle = (kind) => {
+  const air = POLLUTIONS.find(({ classes }) => classes.includes(kind));
+  return air ? { title: 'Kvalita vzduchu', color: '#26a69a', range: [0, store.data.air[air.limits][1]], digits: 0 } : GRAPH_STYLES[kind] || {};
+};
 const graphConfig = (hass, { entity: id, name, hours = 24 }) => {
   const { device_class: kind, friendly_name: full = id } = hass.states[id]?.attributes || {};
-  const { title = full, color = '#2196f3', range, digits = 0 } = GRAPH_STYLES[kind] || {};
+  const { title = full, color = '#2196f3', range, digits = 0 } = graphStyle(kind);
   const heading = `${name || title} – posledních ${plural(hours, 'hodina', 'hodiny', 'hodin')}`;
   if (!customElements.get('apexcharts-card')) {
     return { type: 'history-graph', title: heading, hours_to_show: hours, entities: [{ entity: id, name: name || title }] };

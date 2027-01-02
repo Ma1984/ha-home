@@ -64,6 +64,8 @@ def test_save_keeps_backup(tmp_path: Path) -> None:
         (GOOD + "  pollution_level: 9\n", "1 až 5"),
         ("network:\n  rename:\n    - ['([', x]\n", "regulární výraz"),
         ("theme:\n  dark:\n    --card-background-color: red\n", "bez „--“"),
+        ("air:\n  co2: [800, 1000, 1400]", "čekám čtyři čísla"),
+        ("air:\n  pm25: [25, 20, 10, 50]", "od nejnižšího"),
     ],
 )
 def test_nonsense_is_refused(text: str, part: str) -> None:

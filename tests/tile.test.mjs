@@ -74,15 +74,20 @@ test('climate of a room from the sensors chosen in the card', () => {
 });
 
 test('air is graded from the sensor alone', () => {
-  const of = (value, name, show = 'air', more = {}) => tile({ ...CLIMATE, pollution: 'sensor.air', show, ...more }, { ...INSIDE, 'sensor.h': '50', 'sensor.air': [value, { device_class: name, unit_of_measurement: 'x' }] }).model;
+  const of = (value, name, show = 'air') => tile({ ...CLIMATE, pollution: 'sensor.air', show }, { ...INSIDE, 'sensor.h': '50', 'sensor.air': [value, { device_class: name, unit_of_measurement: 'x' }] }).model;
   assert.deepEqual([of('4', 'pm25').value, of('4', 'pm25').label], ['Výborná', 'Prach 4 x']);
   assert.equal(of('900', 'carbon_dioxide').label, 'CO₂ 900 x');
   assert.equal(of('700', 'volatile_organic_compounds_parts').label, 'Vyvětrej: VOC 700');
-  assert.deepEqual([[of('30', 'volatile_organic_compounds_parts'), of('700', 'volatile_organic_compounds_parts')].map((m) => [m.badge.number, m.color, m.tint])].flat(), [[1, 'green', false], [4, 'red', true]]);
+  const grades = ['30', '100', '300', '700', '3000'].map((value) => of(value, 'volatile_organic_compounds_parts'));
+  assert.deepEqual(grades.map((m) => [m.badge.number, m.color]), [[1, 'green'], [2, 'green'], [3, 'orange'], [4, 'red'], [5, 'red']]);
+  assert.ok(grades.every((m) => m.badge.color === m.color));
+  SETTINGS.air = { voc_ppb: [10, 20, 29, 40] };
+  assert.equal(of('30', 'volatile_organic_compounds_parts').value, 'Špatná');
+  assert.equal(of('900', 'carbon_dioxide').value, 'Dobrá');
+  delete SETTINGS.air;
+  assert.deepEqual(['100', '300', '700'].map((value) => of(value, 'volatile_organic_compounds_parts', 'all').color), ['grey', 'orange', 'red']);
   assert.deepEqual([of('700', 'volatile_organic_compounds_parts', 'all').label, of('700', 'volatile_organic_compounds_parts', 'all').badge], ['Vyvětrej: VOC', { number: 4, color: 'red' }]);
   assert.equal(of('30', 'pm25', 'all').label, 'Prach ve vzduchu');
-  const tinted = (...levels) => levels.map((tint_from) => ['15', '22', '30'].map((value) => of(value, 'pm25', 'air', tint_from === undefined ? {} : { tint_from })).map((m) => { assert.equal(m.never_tint, !m.tint); return m.tint; }));
-  assert.deepEqual(tinted(undefined, '2', 4, 'never'), [[false, true, true], [true, true, true], [false, false, true], [false, false, false]]);
 });
 
 test('ranges, trends and times come from the history', async () => {
@@ -126,9 +131,13 @@ test('an error in one tile does not break it', () => {
   assert.equal(tile({ entity: 'sensor.a', value: '[[[ return nothing.here; ]]]' }, { 'sensor.a': '1' }).model.value, undefined);
 });
 
-test('red always colours the whole tile, also when the tint has its own rule', () => {
-  const el = tile({ entity: 'sensor.a', color: { error: 'red' }, tint: { state: 'busy' } }, { 'sensor.a': 'error' });
-  assert.match(el.html, /background-color:color-mix\(in srgb, var\(--red-color\) 18%/);
+test('a colour looks the same in every tile', () => {
+  const look = (color) => {
+    const { html } = tile({ entity: 'sensor.a', label: 'x', color }, { 'sensor.a': '1' });
+    return [/<ha-card[^>]*background-color/.test(html), /class="strip[^>]*var\(--(?!primary-text)[a-z]+-color\) 35%/.test(html), /ha-icon[^>]*--secondary-text-color/.test(html)];
+  };
+  assert.deepEqual(['grey', 'green', 'orange'].map(look), [[false, false, true], [false, true, false], [false, true, false]]);
+  assert.deepEqual(['red', 'blue', 'amber'].map(look), Array(3).fill([true, true, false]));
 });
 
 test('a device is recognised by its entity', () => {
@@ -295,7 +304,7 @@ test('fan, thermostat and mower', () => {
   assert.deepEqual([of('climate.hall', { 'climate.hall': 'unavailable' }).label, of('climate.hall', { 'climate.hall': 'unavailable' }).color], ['Nejde se připojit', 'orange']);
   const near = { entities: Object.fromEntries(['lawn_mower.a', 'sensor.power', 'binary_sensor.net'].map((id) => [id, { entity_id: id, device_id: 'm' }])) };
   const mower = (net) => tile({ type: 'custom:domov-device', entity: 'lawn_mower.a' }, { 'lawn_mower.a': 'mowing', 'sensor.power': ['80', { device_class: 'battery' }], 'binary_sensor.net': [net, { device_class: 'connectivity' }] }, undefined, near).model;
-  assert.deepEqual([mower('on').value, mower('on').label, mower('off').label], ['Seká', 'Baterie 80 %', 'Baterie 80 % · bez připojení']);
+  assert.deepEqual([mower('on').value, mower('on').label, mower('off').label], ['Seká', 'Baterie 80 %', 'Baterie 80 % · offline']);
   const stand = tile({ type: 'custom:domov-device', entity: 'fan.stand' }, { 'fan.stand': ['on', { preset_modes: ['Straight Wind', 'Natural Wind'], preset_mode: 'Natural Wind', percentage: 40, oscillating: true, supported_features: 59 }] }).model;
   assert.deepEqual([stand.value, stand.icon, ...stand.buttons.map((each) => each.name || each.icon)], ['Přírodní', 'mdi:fan', 'Přímý', 'Přírodní', 'Nízký', 'Střední', 'Vysoký', 'mdi:arrow-left-right', 'mdi:power']);
   assert.deepEqual([stand.buttons[5].active, stand.buttons[5].tap_action.perform_action, stand.buttons[5].tap_action.data.oscillating], [true, 'fan.oscillate', false]);
@@ -323,7 +332,7 @@ test('a number with limits and how full something is', () => {
   assert.deepEqual(of('number', { entity: 'sensor.t', limit_entity: 'sensor.v', orange_below: 207, orange_above: 253 })[1], 'orange');
   assert.deepEqual(of('number', { entity: 'sensor.cost', attribute: 'today', unit: 'Kč', digits: 0 }).slice(0, 2), ['48 Kč', 'grey']);
   assert.deepEqual(of('number', { entity: 'sensor.off', orange_above: 1 }).slice(0, 2), ['?', 'grey']);
-  assert.deepEqual(of('number', { entity: 'sensor.p', orange_below: 25, red_below: 10 })[1], 'green');
+  assert.deepEqual(of('number', { entity: 'sensor.p', orange_below: 25, red_below: 10 })[1], 'grey');
   assert.deepEqual(of('fill', { entity: 'sensor.p', digits: 0, orange_above: 70, red_above: 80 }), ['81 %', 'red', undefined, 81.2]);
   assert.deepEqual(of('fill', { entity: 'sensor.p', value: '{sensor.free|0} GB', label: 'Volno' }), ['13 GB', 'grey', 'Volno', 81.2]);
   assert.deepEqual(of('fill', { entity: 'sensor.cost', attribute: 'today', max: 100, unit: 'GB', digits: 0 }), ['48 GB', 'grey', undefined, 48.3]);
@@ -334,7 +343,7 @@ test('a television', () => {
   const config = { type: 'custom:domov-tv', entity: 'media_player.tv', script: 'script.source', channels: 'input_select.channel', max: 14, sources: [{ name: 'YouTube', source: 'YouTube' }, { name: 'Netflix', source: 'Netflix', script: 'script.netflix' }, { name: 'Živě', source: 'Live TV' }] };
   const of = (state, attributes, more = {}) => tile({ ...config, ...more }, { 'media_player.tv': [state, attributes], 'input_select.channel': '12 · ČT1 HD T2' }).model;
   const live = of('on', { source: 'Live TV', volume_level: 0.14, is_volume_muted: true });
-  assert.deepEqual([live.value, live.tint, live.height, live.tap_action.entity], ['ČT1', true, 3, 'input_select.channel']);
+  assert.deepEqual([live.value, live.color, live.height, live.tap_action.entity], ['ČT1', 'blue', 3, 'input_select.channel']);
   assert.deepEqual(live.controls.map(({ icon }) => icon), ['mdi:chevron-left', 'mdi:chevron-right', 'mdi:power']);
   assert.deepEqual(live.buttons.map(({ name, active }) => [name, active]), [['YouTube', false], ['Netflix', false], ['Živě', true]]);
   assert.deepEqual([live.buttons[0].tap_action.perform_action, live.buttons[0].tap_action.data.zdroj, live.buttons[1].tap_action.perform_action], ['script.source', 'YouTube', 'script.netflix']);
@@ -386,7 +395,7 @@ test('what used to need a helper', () => {
   assert.deepEqual([people('home'), people('not_home'), people('Práce')], ['Doma', 'Hlučín', 'Práce']);
   SETTINGS.sources.outdoor_air = 'sensor.aqi';
   const outside = (aqi) => tile({ type: 'custom:domov-device', entity: 'weather.home' }, { 'weather.home': ['cloudy', { temperature: 5 }], 'sensor.aqi': aqi }).model;
-  assert.deepEqual([outside('52').badge, outside('52').label, outside('160').color, outside('unknown').label], [{ number: 2, color: 'light-green' }, 'Čistý vzduch', 'orange', 'Bez údajů']);
+  assert.deepEqual([outside('52').badge, outside('52').label, outside('120').color, outside('unknown').label], [{ number: 2, color: 'green' }, 'Čistý vzduch', 'orange', 'Bez údajů']);
   delete SETTINGS.sources.outdoor_air;
 });
 
