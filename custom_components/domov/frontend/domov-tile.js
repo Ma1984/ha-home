@@ -12,7 +12,7 @@
  *   humidity: sensor.bedroom_humidity
  */
 
-const VERSION = '1.2.1';
+const VERSION = '1.2.2';
 const BAD = ['unknown', 'unavailable', undefined, null, ''];
 const DAY = 86400000;
 const NBSP = '&nbsp;';
@@ -2524,6 +2524,8 @@ const deviceName = (hass, id) => {
 
 /** Smooth graph of the last day. It is drawn by apexcharts-card when it is installed, otherwise by the history graph of Home Assistant. */
 const GRAPH_STYLES = { temperature: { title: 'Teplota', color: '#ff9800', range: [19, 23], digits: 1 }, humidity: { title: 'Vlhkost', color: '#2196f3', range: [55, 75], digits: 0 } };
+/** Air starts at zero and reaches at least the end of the second grade, so that clean air stays at the bottom. */
+POLLUTIONS.forEach(({ classes, limits }) => classes.forEach((kind) => { GRAPH_STYLES[kind] = { title: 'Kvalita vzduchu', color: '#26a69a', range: [0, limits[1]], digits: 0 }; }));
 const graphConfig = (hass, { entity: id, name, hours = 24 }) => {
   const { device_class: kind, friendly_name: full = id } = hass.states[id]?.attributes || {};
   const { title = full, color = '#2196f3', range, digits = 0 } = GRAPH_STYLES[kind] || {};

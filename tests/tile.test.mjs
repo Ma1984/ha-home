@@ -364,6 +364,10 @@ test('a graph knows its colour and range from the sensor', async () => {
   el.hass = { states: { 'sensor.t': { state: '20', attributes: { device_class: 'temperature' } } } };
   await new Promise((resolve) => { setTimeout(resolve, 20); });
   assert.deepEqual([made.length, made[0].type, made[0].title], [1, 'history-graph', 'Teplota – posledních 24 hodin']);
+  el.setConfig({ type: 'custom:domov-graph', entity: 'sensor.air' });
+  el.hass = { states: { 'sensor.air': { state: '12', attributes: { device_class: 'pm25' } } } };
+  await new Promise((resolve) => { setTimeout(resolve, 20); });
+  assert.equal(made[1].title, 'Kvalita vzduchu – posledních 24 hodin');
   assert.throws(() => el.setConfig({ type: 'custom:domov-graph', entity: 'teplota' }), /není/);
 });
 

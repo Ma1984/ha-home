@@ -175,7 +175,7 @@ Ve výběru karet jsou pod názvem „Domov – …“. Když tam vyberete entit
 | `domov-unknown` | neznámá zařízení s políčkem na jméno | `entity`, `script` |
 | `domov-number` | číslo, které za hranicí zoranžoví nebo zčervená | `entity`, `attribute`, `digits`, `orange_above`, `red_above`, `orange_below`, `red_below` |
 | `domov-fill` | zaplnění s pruhem, nebo víc sloupců (inkoust) | jako `domov-number`, navíc `max`, `value`, `levels` |
-| `domov-graph` | graf za 24 hodin | `entity` |
+| `domov-graph` | graf za 24 hodin: teplota, vlhkost, kvalita vzduchu nebo jiné číslo | `entity` |
 | `domov-camera` | obrázek `image` nebo `camera`, návštěva z Frigate | `entity`, `index` |
 | `domov-button` | nízké tlačítko | `entity` nebo `tap_action`, `confirm`, `lock` |
 | `domov-tile` | cokoli, co nemá svou kartu, s vlastním textem a barvou | `entity`, `value`, `label`, `color` |
