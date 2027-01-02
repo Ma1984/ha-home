@@ -440,6 +440,7 @@ test('two values in one tile, each opens its own history', () => {
   assert.deepEqual([el.model.value, el.model.side_name, el.model.side, el.model.label_right], ['11 %', 'Paměť', '74 %', 'swap 10 %']);
   assert.match(el.html, /data-side/);
   assert.doesNotMatch(tile({ entity: 'sensor.cpu' }, { 'sensor.cpu': '1' }).html, /data-side/);
+  assert.equal(tile({ ...config, unit: 'GB' }, { 'sensor.cpu': '1', 'sensor.ram': '2' }).html.match(/class="unit"/g).length, 2);
   assert.throws(() => el.setConfig({ ...config, type: 'custom:domov-tile', side_entity: 'ram' }), /není/);
 });
 

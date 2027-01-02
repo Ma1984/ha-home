@@ -12,7 +12,7 @@
  *   humidity: sensor.bedroom_humidity
  */
 
-const VERSION = '1.6.0';
+const VERSION = '1.6.1';
 const BAD = ['unknown', 'unavailable', undefined, null, ''];
 const DAY = 86400000;
 const NBSP = '&nbsp;';
@@ -1554,7 +1554,7 @@ class DomovTile extends HTMLElement {
     const head = m.side_name ? `<div class="head"><div class="name">${m.name ?? ''}</div><div class="name">${m.side_name}</div></div>` : `<div class="head"><div class="name">${m.name ?? ''}</div>${m.icon && !m.controls.length ? (m.icon_tap_action ? `<div class="icon-button" data-icon>${icon(m.icon, iconColor)}</div>` : icon(m.icon, iconColor)) : ''}</div>`;
     const unit = m.unit ? `<span class="unit"> ${m.unit}</span>` : '';
     const inline = m.inline_slider ? this.slider(m.inline_slider, 'inline', 'big-slider') : '';
-    const side = m.side ? `<div class="side">${m.side}</div>` : '';
+    const side = m.side ? `<div class="side">${m.side}${m.side_name ? unit : ''}</div>` : '';
     const body = `<div class="body${side ? ' two' : ''}${m.side_name ? ' pair' : ''}"><div class="value ${m.wrap ? 'wrap' : ''}">${m.value ?? ''}${unit}</div>${side}${inline}</div>`;
     if (m.layout === 'list') {
       return `${open('list')}${m.rows.map((row, i) => `<div class="item" data-row="${i}" role="button" tabindex="0">${icon(row.icon, `var(--${look(row.color) === 'none' ? 'secondary-text' : row.color}-color)`)}<div>${escapeHtml(row.name)}<div>${escapeHtml(row.place)}</div></div><span>${escapeHtml(row.value)}</span></div>`).join('')}</ha-card>`;

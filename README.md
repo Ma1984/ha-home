@@ -206,7 +206,7 @@ Od kolika procent je baterie slabá a skoro prázdná, je v `limits: { battery_l
 
 `domov-number` a `domov-fill`: `limit_entity` je jiná entita, podle které se bere barva. `domov-tv`: každý zdroj má `name` a `source`, přepne ho `script` (dostane proměnnou `zdroj`), jinak sama televize.
 
-`domov-tile` umí dvě hodnoty vedle sebe: vpravo je `side` s názvem `side_name` a textem v pruhu `side_label`, klepnutí vpravo otevře `side_entity`.
+`domov-tile` umí dvě hodnoty vedle sebe: vpravo je `side` s názvem `side_name` a textem v pruhu `side_label`, klepnutí vpravo otevře `side_entity`. Jednotka `unit` platí pro obě hodnoty.
 
 Název a ikona se vezmou z entity, když nejsou vyplněné. `name`, `icon`, `label`, `color` a `tap_action` jde přepsat u každé karty.
 
