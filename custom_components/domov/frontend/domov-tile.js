@@ -12,7 +12,7 @@
  *   humidity: sensor.bedroom_humidity
  */
 
-const VERSION = '1.4.0';
+const VERSION = '1.4.1';
 const BAD = ['unknown', 'unavailable', undefined, null, ''];
 const DAY = 86400000;
 const NBSP = '&nbsp;';
@@ -2544,8 +2544,13 @@ class DomovGraph extends HTMLElement {
     this.draw();
   }
 
+  connectedCallback() { store.tiles.add(this); }
+
+  disconnectedCallback() { store.tiles.delete(this); }
+
   set hass(hass) {
     this.current = hass;
+    store.connect(hass);
     if (this.inner) {
       this.inner.hass = hass;
     } else {
@@ -2565,7 +2570,18 @@ class DomovGraph extends HTMLElement {
     if (this.config !== config) {
       return;
     }
-    this.inner = helpers.createCardElement(graphConfig(this.current, config));
+    this.create = helpers.createCardElement;
+    this.refresh();
+  }
+
+  /** Builds the graph, later only when the settings have changed its look. */
+  refresh() {
+    const look = this.create && graphConfig(this.current, this.config);
+    if (!look || (this.inner && this.look === JSON.stringify(look))) {
+      return;
+    }
+    this.look = JSON.stringify(look);
+    this.inner = this.create(look);
     this.inner.hass = this.current;
     this.replaceChildren(this.inner);
   }
