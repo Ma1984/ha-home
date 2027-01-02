@@ -12,7 +12,7 @@
  *   humidity: sensor.bedroom_humidity
  */
 
-const VERSION = '1.5.1';
+const VERSION = '1.6.0';
 const BAD = ['unknown', 'unavailable', undefined, null, ''];
 const DAY = 86400000;
 const NBSP = '&nbsp;';
@@ -452,12 +452,13 @@ const past = {
   },
 };
 
-/** Closed for less than a minute means that the sensor only twitched and the window is still open. */
+/** Closed for less than a minute means that the sensor only twitched and the window is still open. "lost" is when it stopped responding, a restart does not change it. */
 const moveTimes = (states) => {
   let times = {};
   let before;
   for (const { s, lc, lu } of states) {
     const when = (lc ?? lu) * 1000;
+    times = { ...times, lost: BAD.includes(s) ? times.lost ?? when : undefined };
     if (s === 'on' && before === 'off') {
       times = when - times.off < MINUTE ? { ...times, off: undefined } : { ...times, on: when };
     } else if (s === 'off' && before === 'on') {
@@ -467,6 +468,9 @@ const moveTimes = (states) => {
   }
   return times;
 };
+
+/** "od 7:05", "od 26.12."; the history goes ten days back. */
+const lostSince = (when) => (!when ? 'Nedostupné' : Date.now() - when > 10 * DAY - 10 * MINUTE ? 'přes 10 dní' : `od ${daysAgo(new Date(when)) ? dayName(new Date(when)).replace('včera', 'včerejška') : clock(new Date(when))}`);
 
 /** "20,4 – 21,1" of today, the present value included. */
 const today = (r, id, digits) => {
@@ -1083,7 +1087,7 @@ const VIEWS = {
         // "Dětský pokoj Modrý" in the area "Modrý" is only "Modrý".
         place: area && place.endsWith(area) ? area : place,
         icon: lost ? `mdi:${icons[domainOf(id)] || 'lan-disconnect'}` : battery ? `mdi:battery${level > 90 ? '' : level < 10 ? '-outline' : `-${level}`}` : r.attr(id, 'icon') || 'mdi:eye',
-        value: lost ? 'Nedostupné' : isNaN(value) ? r.state(id) : `${number(value)} ${r.attr(id, 'unit_of_measurement') || ''}`.trim(),
+        value: lost ? lostSince(past.times(r.get(id)).lost) : isNaN(value) ? r.state(id) : `${number(value)} ${r.attr(id, 'unit_of_measurement') || ''}`.trim(),
         color: lost ? 'orange' : !battery ? 'grey' : value < limits.battery_empty ? 'red' : value < limits.battery_low ? 'orange' : 'grey',
       };
     }),
@@ -1246,6 +1250,8 @@ const css = `
   .body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: space-between; padding: 0 var(--pad); gap: 8px; }
   .value { font-size: var(--value-size); font-weight: 500; line-height: 1.2; min-width: 0; color: var(--primary-text-color); }
   .body.two .value { white-space: nowrap; }
+  .body.pair .side { font-size: var(--value-size); }
+  .half { position: absolute; inset: 0 0 0 50%; }
   .value.wrap { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .unit, .side { font-size: var(--unit-size); font-weight: 500; }
   .side { white-space: nowrap; align-self: center; line-height: 1.2; }
@@ -1415,7 +1421,11 @@ class DomovTile extends HTMLElement {
       r.get(entity);
     }
     const model = { ...base, entity };
-    for (const key of ['name', 'unit', 'side']) {
+    model.side_entity = c.side_entity;
+    if (c.side_label !== undefined) {
+      model.label_right = e.text(c.side_label);
+    }
+    for (const key of ['name', 'unit', 'side', 'side_name']) {
       if (c[key] !== undefined && !base[`own_${key}`]) {
         model[key] = e.text(c[key]);
       }
@@ -1541,11 +1551,11 @@ class DomovTile extends HTMLElement {
     if (m.layout === 'device') {
       return `<ha-card class="device" tabindex="0" role="button" style="${size}${background}"><div class="head"><div class="name">${m.name}${m.subtitle ? `<div>${m.subtitle}</div>` : ''}</div>${icon(m.icon, iconColor)}</div><div class="lines">${m.lines.map((l) => `<div>${escapeHtml(l)}</div>`).join('')}</div></ha-card>`;
     }
-    const head = `<div class="head"><div class="name">${m.name ?? ''}</div>${m.icon && !m.controls.length ? (m.icon_tap_action ? `<div class="icon-button" data-icon>${icon(m.icon, iconColor)}</div>` : icon(m.icon, iconColor)) : ''}</div>`;
+    const head = m.side_name ? `<div class="head"><div class="name">${m.name ?? ''}</div><div class="name">${m.side_name}</div></div>` : `<div class="head"><div class="name">${m.name ?? ''}</div>${m.icon && !m.controls.length ? (m.icon_tap_action ? `<div class="icon-button" data-icon>${icon(m.icon, iconColor)}</div>` : icon(m.icon, iconColor)) : ''}</div>`;
     const unit = m.unit ? `<span class="unit"> ${m.unit}</span>` : '';
     const inline = m.inline_slider ? this.slider(m.inline_slider, 'inline', 'big-slider') : '';
     const side = m.side ? `<div class="side">${m.side}</div>` : '';
-    const body = `<div class="body${side ? ' two' : ''}"><div class="value ${m.wrap ? 'wrap' : ''}">${m.value ?? ''}${unit}</div>${side}${inline}</div>`;
+    const body = `<div class="body${side ? ' two' : ''}${m.side_name ? ' pair' : ''}"><div class="value ${m.wrap ? 'wrap' : ''}">${m.value ?? ''}${unit}</div>${side}${inline}</div>`;
     if (m.layout === 'list') {
       return `${open('list')}${m.rows.map((row, i) => `<div class="item" data-row="${i}" role="button" tabindex="0">${icon(row.icon, `var(--${look(row.color) === 'none' ? 'secondary-text' : row.color}-color)`)}<div>${escapeHtml(row.name)}<div>${escapeHtml(row.place)}</div></div><span>${escapeHtml(row.value)}</span></div>`).join('')}</ha-card>`;
     }
@@ -1566,7 +1576,7 @@ class DomovTile extends HTMLElement {
       const options = m.naming.map(({ id, text }) => `<option value="${escapeHtml(id)}">${escapeHtml(text)}</option>`).join('');
       return `${open('tall')}${head}${body}<div class="naming"><select aria-label="Které zařízení">${options}</select><input type="text" maxlength="40" placeholder="Jméno, třeba Anna - telefon" aria-label="Jméno"><button type="button" data-save>Uložit</button></div>${this.strip(m, t)}</ha-card>`;
     }
-    return `${open(m.tall ? 'tall' : '')}${head}${body}${controls}${m.slider ? this.slider(m.slider, 'strip', 'strip-slider') : ''}${this.strip(m, t, locked)}</ha-card>`;
+    return `${open(m.tall ? 'tall' : '')}${head}${body}${controls}${m.slider ? this.slider(m.slider, 'strip', 'strip-slider') : ''}${this.strip(m, t, locked)}${m.side_entity ? '<div class="half" data-side role="button" tabindex="0"></div>' : ''}</ha-card>`;
   }
 
   strip(m, t, locked = '') {
@@ -1680,6 +1690,7 @@ class DomovTile extends HTMLElement {
         this.run(this.model.tap_action, this.model.restricted);
       }
     });
+    on('[data-side]', () => this.run(more(this.model.side_entity)));
     on('[data-icon]', () => this.run(this.model.icon_tap_action, this.model.restricted));
     on('[data-row]', (node) => this.run(more(this.model.rows[node.dataset.row].entity)));
     on('[data-person]', (node) => this.run(more(this.model.people[node.dataset.person].entity)));
@@ -1926,8 +1937,9 @@ const CARDS = {
   },
   'domov-tile': {
     kind: 'tile', name: 'Obecná dlaždice', description: 'Hodnota libovolné entity s vlastním textem, barvou a pruhem. Pro všechno, co nemá svou kartu.',
-    fields: ['entity', 'value', 'unit', 'side', 'strip', 'bar', 'buttons', 'controls', 'confirm', 'lock', 'restricted', 'restricted_message'],
+    fields: ['entity', 'value', 'unit', 'side', 'side_name', 'side_label', 'side_entity', 'strip', 'bar', 'buttons', 'controls', 'confirm', 'lock', 'restricted', 'restricted_message'],
     form: () => [entity('entity'), NAMING, pair(text('value'), text('unit')), text('label'), STRIP,
+      more_settings('Druhá hodnota vpravo', pair(text('side_name'), text('side')), pair(text('side_label'), entity('side_entity'))),
       { name: 'color', selector: { object: {} } }, { name: 'bar', selector: { object: {} } }, TAP],
     stub: (hass, all) => ({ entity: all.find((id) => id.startsWith('sensor.')) || 'sun.sun' }),
     suggest: (hass, id) => (domainOf(id) === 'sensor' && !hass.states[id]?.attributes.unit_of_measurement ? [{ config: { entity: id, value: '{}' } }] : null),
@@ -1936,7 +1948,7 @@ const CARDS = {
 
 const LABELS = {
   temperature: 'Teplota', humidity: 'Vlhkost', pollution: 'Znečištění vzduchu', opening: 'Okna a dveře', steam: 'Vaří se tu nebo sprchuje', entities: 'Zařízení', minutes: 'Tlačítka s minutami', connected: 'Spotřebič je připojený', empty_water: 'Má nádobu na vodu', show: 'Co ukázat', entity: 'Entita', name: 'Název', icon: 'Ikona', place: 'Místo', value: 'Hodnota', unit: 'Jednotka (malá)', label: 'Text v pruhu', color: 'Barva', bar: 'Naplnění pruhu', strip: 'Pruh',
-  tap_action: 'Po klepnutí', confirm: 'Zeptat se před provedením', lock: 'Jen pro správce a vybrané', volume: 'Přidat hlasitost', max: 'Nejvíc', power: 'Senzor příkonu',
+  side: 'Druhá hodnota', side_name: 'Název druhé hodnoty', side_label: 'Text v pruhu vpravo', side_entity: 'Po klepnutí vpravo otevřít', tap_action: 'Po klepnutí', confirm: 'Zeptat se před provedením', lock: 'Jen pro správce a vybrané', volume: 'Přidat hlasitost', max: 'Nejvíc', power: 'Senzor příkonu',
   phase: 'Fáze cyklu', end: 'Konec', program: 'Program', last: 'Naposledy skončila', clients: 'Počet zařízení', optional: 'Smí být vypnutý', script: 'Skript', link: 'Senzor s propojením bodů',
   timer: 'Časovač', appliances: 'Spotřebiče v zásuvkách', sources: 'Tlačítka zdrojů', channels: 'Seznam kanálů', attribute: 'Atribut místo stavu', digits: 'Desetinná místa', levels: 'Víc sloupců',
   orange_above: 'Oranžová nad', red_above: 'Červená nad', orange_below: 'Oranžová pod', red_below: 'Červená pod', limit_entity: 'Meze hlídají jinou entitu', hours: 'Kolik hodin', key: 'Klíč bodu v senzoru', people: 'Lidé', index: 'Kolikátá návštěva',
@@ -2411,7 +2423,7 @@ const wordField = (check, value, where) => (typeof value === 'string' ? undefine
 
 /** What each setting may contain. */
 const FIELDS = {
-  name: contentField, label: contentField, warning: contentField, value: contentField, unit: contentField, side: contentField, place: contentField,
+  name: contentField, label: contentField, warning: contentField, value: contentField, unit: contentField, side: contentField, side_name: contentField, side_label: contentField, side_entity: entityField(), place: contentField,
   icon: (check, value, where) => check.icon(value, where), color: (check, value, where) => check.color(value, where),
   tap_action: (check, value, where) => check.action(value, where), icon_tap_action: (check, value, where) => check.action(value, where),
   hours: numberField(1, 168, true), refresh: numberField(1, 3600), columns: numberField(1, 48, true), rows: (check, value, where) => value === 'auto' || check.number(value, where, 1, 30, true),

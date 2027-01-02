@@ -433,3 +433,23 @@ test('a list of batteries and of devices that do not respond', () => {
   assert.equal(tile({ type: 'custom:domov-list', entities: [] }, states).model.rows.length, 0);
   delete SETTINGS.offline_names;
 });
+
+test('two values in one tile, each opens its own history', () => {
+  const config = { entity: 'sensor.cpu', name: 'Procesor', value: '{|0} %', label: '54 °C', side_name: 'Paměť', side: '{sensor.ram|0} %', side_label: 'swap 10 %', side_entity: 'sensor.ram' };
+  const el = tile(config, { 'sensor.cpu': '11.1', 'sensor.ram': '74.2' });
+  assert.deepEqual([el.model.value, el.model.side_name, el.model.side, el.model.label_right], ['11 %', 'Paměť', '74 %', 'swap 10 %']);
+  assert.match(el.html, /data-side/);
+  assert.doesNotMatch(tile({ entity: 'sensor.cpu' }, { 'sensor.cpu': '1' }).html, /data-side/);
+  assert.throws(() => el.setConfig({ ...config, type: 'custom:domov-tile', side_entity: 'ram' }), /není/);
+});
+
+test('since when a device does not respond', async () => {
+  const at = (hours) => (Date.now() - hours * 3600000) / 1000;
+  const history = { 'light.a': [{ s: 'on', lu: at(100) }, { s: 'unavailable', lu: at(50) }, { s: 'unknown', lu: at(3) }, { s: 'unavailable', lu: at(2) }], 'light.b': [{ s: 'unavailable', lu: at(240) }] };
+  const el = tile({ type: 'custom:domov-list', entities: ['light.a', 'light.b'] }, { 'light.a': 'unavailable', 'light.b': 'unavailable' }, undefined, { callWS: () => Promise.resolve(history) });
+  assert.equal(el.model.rows[0].value, 'Nedostupné');
+  await new Promise((resolve) => { setTimeout(resolve, 120); });
+  el.refresh(true);
+  const day = new Date(Date.now() - 50 * 3600000);
+  assert.deepEqual(el.model.rows.map((row) => row.value), [`od ${day.getDate()}.${day.getMonth() + 1}.`, 'přes 10 dní']);
+});
