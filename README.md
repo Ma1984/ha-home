@@ -105,7 +105,7 @@ v pokoji, jinak „Odvlhči“. Bez `weather` rozhoduje jen vlhkost v pokoji.
 | CO₂ (ppm) | 800 | 1000 | 1400 | 2000 |
 
 Další nepovinné `sources`: `outdoor_air` (senzor s americkým indexem AQI) ukáže u počasí kvalitu vzduchu venku, `camera_visits` (atribut `navstevy`: seznam `id`, `od`, `do`
-z Frigate) dá kartě kamery jednotlivé návštěvy. `offline_names:` mění názvy v kartě nedostupného zařízení.
+a `kamera` z Frigate) dá kartě kamery jednotlivé návštěvy. Klepnutí přehraje záznam od `od` do `do`; bez `kamera` nebo když už Frigate záznam smazal, ukáže fotku. `offline_names:` mění názvy v kartě nedostupného zařízení.
 
 ### Síť
 

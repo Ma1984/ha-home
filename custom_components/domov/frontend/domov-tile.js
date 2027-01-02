@@ -12,7 +12,7 @@
  *   humidity: sensor.bedroom_humidity
  */
 
-const VERSION = '1.1.1';
+const VERSION = '1.2.0';
 const BAD = ['unknown', 'unavailable', undefined, null, ''];
 const DAY = 86400000;
 const NBSP = '&nbsp;';
@@ -729,7 +729,7 @@ const VIEWS = {
   /** Air quality in words, the strip has the measured value. */
   air: ({ r, c, limits }) => {
     const { level, word, color, text, what } = pollution(r, c.pollution);
-    return { entity: c.pollution, name: 'Kvalita vzduchu', icon: 'mdi:air-filter', value: word, color, label: text ? `${level >= limits.pollution_level && what !== 'Prach' ? 'Vyvětrej: ' : ''}${text}` : NBSP };
+    return { entity: c.pollution, name: 'Kvalita vzduchu', icon: 'mdi:air-filter', value: word, color, accent: POLLUTION_LEVELS.slice(1).map(([, name]) => name), tint: level > 3, badge: level ? { number: level, color } : null, label: !text ? NBSP : level >= limits.pollution_level && what !== 'Prach' ? `Vyvětrej: ${what} ${number(r.num(c.pollution))}` : text };
   },
 
   /** What is going on in a room, from the devices chosen in the card. */
@@ -926,7 +926,7 @@ const VIEWS = {
         ...speeds.map(([name, percentage]) => ({ name, active: nearest?.[1] === percentage, tap_action: perform('fan.set_percentage', c.entity, { percentage }) })),
         // eslint-disable-next-line no-bitwise
         ...((a.supported_features & 2) ? [{ icon: 'mdi:arrow-left-right', title: 'Otáčení', active: on && a.oscillating === true, tap_action: perform('fan.oscillate', c.entity, { oscillating: !a.oscillating }) }] : []),
-        { icon: 'mdi:power', title: on ? 'Vypnout' : 'Zapnout', tap_action: perform('fan.toggle', c.entity) },
+        { icon: 'mdi:power', title: on ? 'Vypnout' : 'Zapnout', active: on, tap_action: perform('fan.toggle', c.entity) },
       ],
     };
   },
@@ -991,6 +991,8 @@ const VIEWS = {
     }
     const [from, to] = [new Date(visit.od * 1000), new Date(visit.do * 1000)];
     return { layout: 'photo', ...(c.entity ? {} : { tap_action: { action: 'photo' } }), image: `/api/frigate/notifications/${visit.id}/snapshot.jpg?bbox=0`,
+      // A few seconds around, so that the person walks in and out.
+      video: visit.kamera && { camera: encodeURIComponent(visit.kamera), from: Math.floor(visit.od) - 3, to: Math.ceil(visit.do) + 4 },
       label: `${upperFirst(dayName(from))} ${clock(from)}${clock(from) === clock(to) ? '' : ` – ${clock(to)}`}` };
   },
 
@@ -1215,7 +1217,7 @@ const trackerOf = (hass, entityId) => {
 /** Icons for entities without their own. */
 const ICONS = { light: 'mdi:lightbulb', switch: 'mdi:power-socket-eu', input_boolean: 'mdi:toggle-switch-outline', script: 'mdi:play', button: 'mdi:gesture-tap', scene: 'mdi:palette', fan: 'mdi:fan', climate: 'mdi:thermostat' };
 
-const SIZES = { room: [6, 1], house_lights: [6, 1], house_media: [6, 1], house_dehumidifiers: [6, 1], fan: [12, 2], mower: [12, 2], thermostat: [12, 2], mode: [12, 2], socket: [12, 2], tv: [12, 'auto'], appliance: [12, 2], media: [12, 3], volume: [12, 2], levels: [12, 3], fill: [6, 2], number: [6, 2], button: [12, 1], air: [12, 2], link: [12, 2], visit: [6, 'auto'], network_device: [6, 'auto'], offline: [6, 'auto'], unknown_devices: [12, 'auto'] };
+const SIZES = { room: [6, 1], house_lights: [6, 1], house_media: [6, 1], house_dehumidifiers: [6, 1], fan: [12, 2], mower: [12, 2], thermostat: [12, 2], mode: [12, 2], socket: [12, 2], tv: [12, 'auto'], appliance: [12, 2], media: [12, 3], volume: [12, 2], levels: [12, 3], fill: [6, 2], number: [6, 2], button: [12, 1], link: [12, 2], visit: [6, 'auto'], network_device: [6, 'auto'], offline: [6, 'auto'], unknown_devices: [12, 'auto'] };
 
 const css = `
   :host { display: block; height: 100%; }
@@ -1610,7 +1612,7 @@ class DomovTile extends HTMLElement {
       return;
     }
     if (action?.action === 'photo') {
-      this.showPhoto(this.model.image);
+      this.showPhoto(this.model.image, this.model.video);
       return;
     }
     const resolved = this.model.evaluator.action(action);
@@ -1619,18 +1621,45 @@ class DomovTile extends HTMLElement {
     }
   }
 
-  /** The whole picture over the page, a tap or Esc closes it. */
-  showPhoto(image) {
+  /** The picture or the recording over the page, a tap beside it or Esc closes it. Without a recording (Frigate deletes old ones) the picture stays. */
+  async showPhoto(image, video) {
     const dialog = document.createElement('dialog');
-    dialog.style.cssText = 'padding:0;border:0;max-width:100vw;max-height:100vh;background:none;';
+    dialog.style.cssText = 'padding:0;border:0;max-width:100vw;max-height:100vh;background:#000;overflow:visible;box-shadow:0 0 0 100vmax rgba(0,0,0,.8);';
+    const big = 'display:block;max-width:100vw;max-height:85vh;';
     const picture = document.createElement('img');
     picture.src = image;
-    picture.style.cssText = 'display:block;max-width:100vw;max-height:100vh;';
-    dialog.append(picture);
-    dialog.addEventListener('click', () => dialog.close());
+    picture.style.cssText = big;
+    const note = document.createElement('div');
+    note.style.cssText = 'padding:12px;text-align:center;color:#fff;font:16px var(--ha-font-family-body, inherit);';
+    note.textContent = video ? 'Načítám video…' : 'Zavřít';
+    dialog.append(picture, note);
+    dialog.addEventListener('click', (event) => event.target.tagName !== 'VIDEO' && dialog.close());
     dialog.addEventListener('close', () => dialog.remove());
     document.body.append(dialog);
     dialog.showModal();
+    if (!video) {
+      return;
+    }
+    const failed = () => {
+      dialog.querySelector('video')?.replaceWith(picture);
+      note.textContent = 'Video už není k dispozici · Zavřít';
+    };
+    try {
+      const sign = async (path) => (await this.hass.callWS({ type: 'auth/sign_path', path: `/api/frigate/${path}`, expires: 3600 })).path;
+      const range = `${video.camera}/start/${video.from}/end/${video.to}`;
+      const player = document.createElement('video');
+      Object.assign(player, { controls: true, autoplay: true, muted: true, playsInline: true, poster: image });
+      player.style.cssText = `${big}width:100vw;background:#000;`;
+      // iPhone plays only the stream, other browsers the file.
+      const sources = [['application/vnd.apple.mpegurl', await sign(`vod/${range}/index.m3u8`)], ['video/mp4', await sign(`recording/${range}`)]].map(([type, src]) => Object.assign(document.createElement('source'), { type, src }));
+      sources[1].addEventListener('error', failed);
+      player.append(...sources);
+      picture.replaceWith(player);
+      note.textContent = 'Zavřít';
+    } catch (err) {
+      console.error('domov: video', err);
+      failed();
+    }
   }
 
   bind() {
@@ -2500,8 +2529,11 @@ const graphConfig = (hass, { entity: id, name, hours = 24 }) => {
   }
   return {
     type: 'custom:apexcharts-card', graph_span: `${hours}h`, chart_type: 'line', header: { show: true, title: heading, show_states: false }, yaxis: [{ ...(range ? { min: `~${range[0]}`, max: `~${range[1]}` } : {}), decimals: digits }],
-    series: [{ entity: id, name: name || title, color, stroke_width: 3, curve: 'smooth' }],
-    apex_config: { chart: { height: 165 }, legend: { show: false }, xaxis: { labels: { format: 'HH:mm' } }, yaxis: { tickAmount: 4, forceNiceScale: false, decimalsInFloat: digits, labels: { show: true } } },
+    series: [{ entity: id, name: name || title, color, stroke_width: 2, curve: 'smooth', group_by: { func: 'avg', duration: `${Math.max(5, hours * 1.25)}min`, fill: 'last' } }],
+    apex_config: {
+      chart: { height: 180, zoom: { enabled: false }, toolbar: { show: false } }, legend: { show: false }, grid: { borderColor: 'rgba(127,127,127,0.15)', strokeDashArray: 3 }, fill: { opacity: 1 },
+      tooltip: { x: { format: 'd. M. HH:mm' } }, xaxis: { labels: { format: 'HH:mm' } }, yaxis: { tickAmount: 4, forceNiceScale: false, decimalsInFloat: digits, labels: { show: true } },
+    },
   };
 };
 

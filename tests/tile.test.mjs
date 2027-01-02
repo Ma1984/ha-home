@@ -77,7 +77,8 @@ test('air is graded from the sensor alone', () => {
   const of = (value, name, show = 'air') => tile({ ...CLIMATE, pollution: 'sensor.air', show }, { ...INSIDE, 'sensor.h': '50', 'sensor.air': [value, { device_class: name, unit_of_measurement: 'x' }] }).model;
   assert.deepEqual([of('4', 'pm25').value, of('4', 'pm25').label], ['Výborná', 'Prach 4 x']);
   assert.equal(of('900', 'carbon_dioxide').label, 'CO₂ 900 x');
-  assert.equal(of('700', 'volatile_organic_compounds_parts').label, 'Vyvětrej: VOC 700 x');
+  assert.equal(of('700', 'volatile_organic_compounds_parts').label, 'Vyvětrej: VOC 700');
+  assert.deepEqual([[of('30', 'volatile_organic_compounds_parts'), of('700', 'volatile_organic_compounds_parts')].map((m) => [m.badge.number, m.color, m.tint])].flat(), [[1, 'green', false], [4, 'red', true]]);
   assert.deepEqual([of('700', 'volatile_organic_compounds_parts', 'all').label, of('700', 'volatile_organic_compounds_parts', 'all').badge], ['Vyvětrej: VOC', { number: 4, color: 'red' }]);
   assert.equal(of('30', 'pm25', 'all').label, 'Prach ve vzduchu');
 });
@@ -381,4 +382,11 @@ test('what used to need a helper', () => {
   const outside = (aqi) => tile({ type: 'custom:domov-device', entity: 'weather.home' }, { 'weather.home': ['cloudy', { temperature: 5 }], 'sensor.aqi': aqi }).model;
   assert.deepEqual([outside('52').badge, outside('52').label, outside('160').color, outside('unknown').label], [{ number: 2, color: 'light-green' }, 'Čistý vzduch', 'orange', 'Bez údajů']);
   delete SETTINGS.sources.outdoor_air;
+});
+
+test('a visit of a camera plays its recording and a running fan has its power button lit', () => {
+  const visit = (more) => tile({ type: 'custom:domov-camera', index: 0, source: 'sensor.visits' }, { 'sensor.visits': ['x', { navstevy: [{ id: '1.2-a', od: 100, do: 110, ...more }] }] }).model;
+  assert.deepEqual([visit({ kamera: 'vchod 1' }).video, visit({}).video], [{ camera: 'vchod%201', from: 97, to: 114 }, undefined]);
+  const power = (state) => tile({ type: 'custom:domov-device', entity: 'fan.a' }, { 'fan.a': [state, { supported_features: 1, percentage: 33, percentage_step: 33.33 }] }).model.buttons.map((b) => b.active);
+  assert.deepEqual([power('on'), power('off')], [[true, false, false, true], [false, false, false, false]]);
 });
