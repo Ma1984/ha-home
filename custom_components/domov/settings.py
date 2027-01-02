@@ -291,8 +291,8 @@ TEMPLATE = """\
 
 # Vzhled všech dlaždic najednou (velikosti v pixelech, síla podbarvení v procentech).
 tiles:
-  value_size: 26
-  unit_size: 18
+  value_size: 22
+  unit_size: 16
   name_size: 14
   strip_size: 12
 

@@ -12,7 +12,7 @@
  *   humidity: sensor.bedroom_humidity
  */
 
-const VERSION = '1.5.0';
+const VERSION = '1.5.1';
 const BAD = ['unknown', 'unavailable', undefined, null, ''];
 const DAY = 86400000;
 const NBSP = '&nbsp;';
@@ -22,7 +22,7 @@ const CACHE_KEY = 'domov-settings';
 
 const DEFAULTS = {
   tiles: {
-    value_size: 26, unit_size: 18, name_size: 14, strip_size: 12, icon_size: 24, padding: 14, strip_height: 28,
+    value_size: 22, unit_size: 16, name_size: 14, strip_size: 12, icon_size: 24, padding: 14, strip_height: 28,
     neutral_strip: 6, warning_strip: 35, warning_background: 18,
   },
   limits: { temperature_drop: 1, cold_below: 19, warm_above: 26, dry_below: 40, humid_above: 65, corner_humid_above: 90, idle_power: 20, idle_seconds: 75, pollution_level: 3, battery_low: 20, battery_empty: 10, filter_low: 25 },
@@ -785,7 +785,7 @@ const VIEWS = {
     const level = Math.max(0, ...t.map((id) => Math.abs(comfort(r, r.num(id), limits))));
     const wet = h.some((humidity) => dampness(r, { humidity, temperature: t.find((id) => device(id) && device(id) === device(humidity)), steam: (c.steam || []).includes(humidity) }, limits).wet);
     const dirt = Math.max(0, ...of(...POLLUTION_CLASSES).map((id) => pollution(r, id).level));
-    return { name: 'Doma', icon: 'mdi:home-thermometer-outline', value: range(t, 1) ? `<span style="font-size: .84em; white-space: nowrap">${range(t, 1)}°</span>` : '?', label: range(h, 0) ? `Vlhkost ${range(h, 0)} %` : NBSP,
+    return { name: 'Doma', icon: 'mdi:home-thermometer-outline', value: range(t, 1) ? `<span style="white-space: nowrap">${range(t, 1)}°</span>` : '?', label: range(h, 0) ? `Vlhkost ${range(h, 0)} %` : NBSP,
       color: level > 1 ? 'red' : dirt >= limits.pollution_level ? gradeColor(dirt) : wet ? 'orange' : 'grey' };
   },
 
@@ -1245,14 +1245,7 @@ const css = `
   .icon-button { margin: -8px; padding: 8px; flex: none; }
   .body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: space-between; padding: 0 var(--pad); gap: 8px; }
   .value { font-size: var(--value-size); font-weight: 500; line-height: 1.2; min-width: 0; color: var(--primary-text-color); }
-  .value.long { font-size: calc(var(--value-size) * .84); white-space: nowrap; }
-  .body.two { container-type: inline-size; }
   .body.two .value { white-space: nowrap; }
-  /* Two numbers side by side on a narrow phone. */
-  @container (max-width: 146px) {
-    .two .value { font-size: calc(var(--value-size) * .9); }
-    .two .unit, .two .side { font-size: calc(var(--unit-size) * .9); }
-  }
   .value.wrap { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .unit, .side { font-size: var(--unit-size); font-weight: 500; }
   .side { white-space: nowrap; align-self: center; line-height: 1.2; }
@@ -1552,8 +1545,7 @@ class DomovTile extends HTMLElement {
     const unit = m.unit ? `<span class="unit"> ${m.unit}</span>` : '';
     const inline = m.inline_slider ? this.slider(m.inline_slider, 'inline', 'big-slider') : '';
     const side = m.side ? `<div class="side">${m.side}</div>` : '';
-    const long = !side && !m.wrap && this.size().columns < 12 && `${m.value ?? ''}${m.unit || ''}`.replace(/<[^>]*>|&nbsp;/g, '').length > 10;
-    const body = `<div class="body${side ? ' two' : ''}"><div class="value ${m.wrap ? 'wrap' : ''}${long ? 'long' : ''}">${m.value ?? ''}${unit}</div>${side}${inline}</div>`;
+    const body = `<div class="body${side ? ' two' : ''}"><div class="value ${m.wrap ? 'wrap' : ''}">${m.value ?? ''}${unit}</div>${side}${inline}</div>`;
     if (m.layout === 'list') {
       return `${open('list')}${m.rows.map((row, i) => `<div class="item" data-row="${i}" role="button" tabindex="0">${icon(row.icon, `var(--${look(row.color) === 'none' ? 'secondary-text' : row.color}-color)`)}<div>${escapeHtml(row.name)}<div>${escapeHtml(row.place)}</div></div><span>${escapeHtml(row.value)}</span></div>`).join('')}</ha-card>`;
     }

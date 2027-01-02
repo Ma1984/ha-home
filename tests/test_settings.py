@@ -14,7 +14,7 @@ GOOD = "limits:\n  idle_power: 60\n"
 
 def test_template_is_valid(tmp_path: Path) -> None:
     file = SettingsFile(str(tmp_path))
-    assert file.load()["tiles"]["value_size"] == 26
+    assert file.load()["tiles"]["value_size"] == 22
     assert "# Nastavení" in file.text()
 
 
